@@ -71,7 +71,7 @@ func _ready() -> void:
 	var rec := "Рекорд: %d    Лучший сектор: %d/%d    Побед: %d" % [Global.best_score, Global.best_floor, Global.FLOOR_COUNT, Global.wins]
 	_main_box.add_child(UiKit.label(rec, 20, Color(1, 1, 1, 0.6)))
 
-	var ver := UiKit.label("v1.2 · Godot 4", 14, Color(1, 1, 1, 0.35))
+	var ver := UiKit.label("v1.3 · Godot 4", 14, Color(1, 1, 1, 0.35))
 	ver.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	ver.offset_left = -200
 	ver.offset_top = -30
@@ -190,6 +190,8 @@ func _show_settings() -> void:
 		Sfx.play("ui")))
 	box.add_child(_toggle_row("Вибрация", Global.vibration, func(on): Global.vibration = on))
 	box.add_child(_toggle_row("Высокое качество (свечение, тени)", Global.high_quality, func(on): Global.high_quality = on))
+	box.add_child(_toggle_row("Фиксированный джойстик", Global.fixed_joystick, func(on): Global.fixed_joystick = on))
+	box.add_child(_toggle_row("Показывать FPS", Global.show_fps, func(on): Global.show_fps = on))
 	var back := UiKit.button("Назад")
 	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	back.pressed.connect(func():

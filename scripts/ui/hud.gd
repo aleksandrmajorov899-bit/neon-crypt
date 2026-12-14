@@ -155,6 +155,8 @@ func _process(_delta: float) -> void:
 	else:
 		_floor_label.text = "СЕКТОР %d/%d · %s" % [Global.floor_num, Global.FLOOR_COUNT, Global.floor_name()]
 	_score_label.text = "Очки: %d   ·   Данные: %d" % [Global.score, Global.data]
+	if Global.show_fps:
+		_score_label.text += "   ·   FPS %d" % Engine.get_frames_per_second()
 	_stats.queue_redraw()
 	_minimap.queue_redraw()
 	_combo.queue_redraw()

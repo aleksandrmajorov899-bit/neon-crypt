@@ -81,6 +81,15 @@ func _touch_down(index: int, pos: Vector2) -> void:
 				_pending[b] = true
 			return
 	var s := _canvas.get_viewport_rect().size
+	if Global.fixed_joystick:
+		# Фиксированный джойстик: стоит на месте, касание засчитывается рядом с ним
+		var home := _joy_home()
+		if pos.distance_to(home) < JOY_RADIUS * 1.8:
+			_fingers[index] = "joy"
+			_joy_active = true
+			_joy_center = home
+			_update_joy(pos)
+		return
 	if pos.x < s.x * 0.5 and pos.y > 140:
 		_fingers[index] = "joy"
 		_joy_active = true
@@ -98,9 +107,18 @@ func _touch_up(index: int) -> void:
 		fire_held = false
 
 
+func _joy_home() -> Vector2:
+	return Vector2(200, _canvas.get_viewport_rect().size.y - 180)
+
+
 func _update_joy(pos: Vector2) -> void:
 	var offset := pos - _joy_center
-	# Если палец ушёл далеко — джойстик «едет» за ним
+	# Если палец ушёл далеко — плавающий джойстик «едет» за ним, фиксированный — нет
+	if Global.fixed_joystick:
+		move_vector = offset.limit_length(JOY_RADIUS) / JOY_RADIUS
+		if move_vector.length() < 0.15:
+			move_vector = Vector2.ZERO
+		return
 	if offset.length() > JOY_RADIUS:
 		_joy_center = pos - offset.normalized() * JOY_RADIUS
 		offset = pos - _joy_center
@@ -126,7 +144,7 @@ func _on_draw() -> void:
 	var font := FX.font
 
 	# Джойстик
-	var center := _joy_center if _joy_active else Vector2(190, s.y - 170)
+	var center := _joy_center if _joy_active else _joy_home()
 	var alpha := 0.55 if _joy_active else 0.25
 	_canvas.draw_circle(center, JOY_RADIUS, Color(1, 1, 1, 0.05))
 	_canvas.draw_arc(center, JOY_RADIUS, 0, TAU, 48, Color(cyan, alpha), 2.0, true)
@@ -152,5 +170,40 @@ func _on_draw() -> void:
 				col = Color(col, 0.4)
 		else:
 			_canvas.draw_arc(c, r, 0, TAU, 48, Color(col, 0.8), 3.0, true)
-		var fs := 22 if b == "fire" else 17
-		_canvas.draw_string(font, c + Vector2(-r, fs * 0.35), labels[b], HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, fs, Color(1, 1, 1, 0.9))
+		var icon: String = b
+		if b == "action":
+			icon = "pickup" if action_text == "ВЗЯТЬ" else "swap"
+		_draw_icon(icon, c, r, Color(1, 1, 1, 0.92 if not (b == "ult" and ult_k < 1.0) else 0.4))
+
+
+## Иконки кнопок, нарисованные примитивами (без картинок).
+func _draw_icon(icon: String, c: Vector2, r: float, col: Color) -> void:
+	var k := r * 0.42
+	var w := 3.5
+	match icon:
+		"fire":   # прицел
+			_canvas.draw_arc(c, k, 0, TAU, 32, col, w, true)
+			for d in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+				_canvas.draw_line(c + d * k * 0.55, c + d * k * 1.45, col, w, true)
+			_canvas.draw_circle(c, 4.0, col)
+		"dash":   # двойная стрелка вправо
+			for off in [-0.45, 0.35]:
+				var o := c + Vector2(off * k, 0)
+				_canvas.draw_polyline(PackedVector2Array([o + Vector2(-k * 0.45, -k * 0.75), o + Vector2(k * 0.45, 0), o + Vector2(-k * 0.45, k * 0.75)]), col, w + 1.0, true)
+		"swap":   # две круговые стрелки
+			_canvas.draw_arc(c, k * 0.85, PI * 1.1, PI * 1.9, 16, col, w, true)
+			_canvas.draw_arc(c, k * 0.85, PI * 0.1, PI * 0.9, 16, col, w, true)
+			var a1 := c + Vector2.from_angle(PI * 1.9) * k * 0.85
+			_canvas.draw_colored_polygon(PackedVector2Array([a1 + Vector2(-2, -9), a1 + Vector2(9, 2), a1 + Vector2(-5, 6)]), col)
+			var a2 := c + Vector2.from_angle(PI * 0.9) * k * 0.85
+			_canvas.draw_colored_polygon(PackedVector2Array([a2 + Vector2(2, 9), a2 + Vector2(-9, -2), a2 + Vector2(5, -6)]), col)
+		"pickup": # стрелка вниз в «ящик»
+			_canvas.draw_line(c + Vector2(0, -k), c + Vector2(0, k * 0.2), col, w, true)
+			_canvas.draw_colored_polygon(PackedVector2Array([c + Vector2(-k * 0.45, 0), c + Vector2(k * 0.45, 0), c + Vector2(0, k * 0.5)]), col)
+			_canvas.draw_polyline(PackedVector2Array([c + Vector2(-k, k * 0.4), c + Vector2(-k, k), c + Vector2(k, k), c + Vector2(k, k * 0.4)]), col, w, true)
+		"ult":    # радар-сканер
+			_canvas.draw_circle(c, 4.0, col)
+			for i in 3:
+				var rr := k * (0.45 + i * 0.35)
+				_canvas.draw_arc(c, rr, -PI * 0.75, -PI * 0.25, 12, col, w - 0.5, true)
+				_canvas.draw_arc(c, rr, PI * 0.25, PI * 0.75, 12, col, w - 0.5, true)

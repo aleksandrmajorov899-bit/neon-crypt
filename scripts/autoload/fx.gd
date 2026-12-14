@@ -65,11 +65,32 @@ func flash(pos: Vector2, color: Color, radius: float, duration := 0.2) -> void:
 	tw.chain().tween_callback(s.queue_free)
 
 
+# --- Лимиты одновременных эффектов (оптимизация: защита от «взрыва» числа узлов) ---
+const MAX_BURSTS := 28
+const MAX_NUMBERS := 12
+const MAX_SCORCH := 24
+var _bursts := 0
+var _numbers := 0
+var _scorches: Array = []
+
+
+## Цифра урона (с лимитом: при массовой бойне лишние цифры просто не показываем).
+func damage_number(pos: Vector2, amount: float) -> void:
+	if _numbers >= MAX_NUMBERS:
+		return
+	_numbers += 1
+	popup(pos, str(int(round(amount))), Color(1, 1, 1, 0.9), 15)
+	get_tree().create_timer(0.75, false).timeout.connect(func(): _numbers -= 1)
+
+
 ## Взрыв частиц (CPUParticles2D работает на любом телефоне). Частицы светятся (аддитивно).
 func burst(pos: Vector2, color: Color, amount := 12, speed := 220.0, lifetime := 0.45, size := 3.0) -> void:
 	var parent := _parent()
-	if parent == null:
+	if parent == null or _bursts >= MAX_BURSTS:
 		return
+	_bursts += 1
+	if OS.has_feature("mobile") or OS.has_feature("web"):
+		amount = maxi(4, int(amount * 0.6))
 	var p := CPUParticles2D.new()
 	p.position = pos
 	p.z_index = 20
@@ -97,7 +118,10 @@ func burst(pos: Vector2, color: Color, amount := 12, speed := 220.0, lifetime :=
 	p.color_ramp = ramp
 	parent.add_child(p)
 	p.emitting = true
-	get_tree().create_timer(lifetime + 0.3, false).timeout.connect(p.queue_free)
+	get_tree().create_timer(lifetime + 0.3, false).timeout.connect(func():
+		_bursts -= 1
+		if is_instance_valid(p):
+			p.queue_free())
 
 
 ## Всплывающий текст (цифры урона, «Нет энергии!» и т.п.).
@@ -182,7 +206,7 @@ func shake(amount: float) -> void:
 var _lights := 0
 func light(pos: Vector2, color: Color, radius: float, energy := 1.2, duration := 0.35) -> void:
 	var parent := _parent()
-	if parent == null or _lights >= 3:
+	if parent == null or _lights >= 2:
 		return
 	_lights += 1
 	var l := PointLight2D.new()
@@ -192,11 +216,11 @@ func light(pos: Vector2, color: Color, radius: float, energy := 1.2, duration :=
 	l.energy = energy
 	l.position = pos
 	parent.add_child(l)
+	# Счётчик уменьшаем, когда свет покидает сцену (и после затухания, и при смене сектора)
+	l.tree_exited.connect(func(): _lights = maxi(0, _lights - 1))
 	var tw := l.create_tween()
 	tw.tween_property(l, "energy", 0.0, duration).set_ease(Tween.EASE_IN)
-	tw.tween_callback(func():
-		_lights -= 1
-		l.queue_free())
+	tw.tween_callback(l.queue_free)
 
 
 ## Вибрация телефона (на компьютере ничего не делает).
@@ -216,7 +240,12 @@ func scorch(pos: Vector2, color: Color, radius: float) -> void:
 	var parent := _parent()
 	if parent == null:
 		return
+	# не больше MAX_SCORCH подпалин: самую старую убираем
+	_scorches = _scorches.filter(func(n): return is_instance_valid(n))
+	if _scorches.size() >= MAX_SCORCH:
+		_scorches.pop_front().queue_free()
 	var d := Scorch.new()
+	_scorches.append(d)
 	d.position = pos
 	d.color = color
 	d.radius = radius

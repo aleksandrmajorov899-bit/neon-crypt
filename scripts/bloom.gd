@@ -7,7 +7,9 @@ extends CanvasLayer
 ## 3) Результат растягивается на весь экран и складывается с картинкой (аддитивно).
 ## Размытие в маленьком буфере стоит в 16 раз дешевле, чем на полном экране.
 
-const DOWNSCALE := 4.0
+var DOWNSCALE := 4.0
+var _mobile := false
+var _frame := 0
 
 var intensity := 1.7
 var _world_vp: SubViewport
@@ -18,6 +20,10 @@ var _out: TextureRect
 
 func _ready() -> void:
 	layer = 1
+	# Оптимизация для телефонов: буфер меньше (1/6) и обновляется через кадр
+	_mobile = OS.has_feature("mobile") or OS.has_feature("web")
+	if _mobile:
+		DOWNSCALE = 6.0
 	_world_vp = SubViewport.new()
 	_world_vp.world_2d = get_viewport().world_2d
 	_world_vp.disable_3d = true
@@ -62,4 +68,9 @@ func _resize() -> void:
 func _process(_delta: float) -> void:
 	# Маленький буфер повторяет положение основной камеры, но в уменьшенном масштабе
 	_world_vp.canvas_transform = Transform2D().scaled(Vector2.ONE / DOWNSCALE) * get_viewport().canvas_transform
+	if _mobile:
+		_frame += 1
+		var mode := SubViewport.UPDATE_ALWAYS if _frame % 2 == 0 else SubViewport.UPDATE_DISABLED
+		_world_vp.render_target_update_mode = mode
+		_blur_vp.render_target_update_mode = mode
 	_out.modulate = Color(intensity, intensity, intensity, 1.0)

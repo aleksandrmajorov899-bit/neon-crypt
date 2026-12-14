@@ -48,6 +48,8 @@ var _slash_range := 70.0
 var _anim := 0.0
 var _no_energy_msg := 0.0
 var _kick := 0.0          # отдача оружия (сдвиг назад после выстрела)
+var _target: Node2D = null
+var _target_t := 0.0
 var _ghost_t := 0.0
 var _thrusters: CPUParticles2D
 var _glow: Sprite2D
@@ -324,23 +326,55 @@ func _update_aim() -> void:
 		if to_mouse.length() > 4.0:
 			aim_dir = to_mouse.normalized()
 		return
-	# Автоприцел: ближайший видимый враг
-	var target := _find_target()
+	# Автоприцел: цель ищем раз в 0.1 с (лучи — дорогие), между поисками держим старую
+	_target_t -= get_physics_process_delta_time()
+	if _target_t <= 0.0 or not _target_ok():
+		_target_t = 0.1
+		_target = _find_target()
+	var target: Node2D = _target if _target_ok() else null
 	if target != null:
 		aim_dir = (target.global_position - global_position).normalized()
 	else:
 		aim_dir = move_dir
 
 
+func _target_ok() -> bool:
+	return _target != null and is_instance_valid(_target) and not _target.get("dead")
+
+
 func _find_target() -> Node2D:
 	var best: Node2D = null
 	var best_d := AIM_RANGE
-	for e in get_tree().get_nodes_in_group("enemies"):
+	for e in Global.game.enemies:
+		if not is_instance_valid(e) or e.dead:
+			continue
 		var d: float = global_position.distance_to(e.global_position)
 		if d < best_d and _has_line_of_sight(e.global_position):
 			best_d = d
 			best = e
+	# Умный прицел: бочка рядом с врагами — выгодная цель (но не если мы сами в радиусе взрыва)
+	for b in get_tree().get_nodes_in_group("barrels"):
+		var d: float = global_position.distance_to(b.global_position)
+		if d < Barrel.BLAST * 0.9 or d > AIM_RANGE:
+			continue
+		var near := 0
+		for e in Global.game.enemies:
+			if is_instance_valid(e) and e.global_position.distance_to(b.global_position) < Barrel.BLAST * 0.9:
+				near += 1
+		if near == 0:
+			continue
+		var score := d * (0.6 if near == 1 else 0.35)   # чем больше врагов рядом, тем приоритетнее
+		if score < best_d and _has_line_of_sight_to_body(b):
+			best_d = score
+			best = b
 	return best
+
+
+## Видимость до тела на слое стен (бочка сама на этом слое, поэтому сравниваем, во что попал луч).
+func _has_line_of_sight_to_body(body: Node2D) -> bool:
+	var q := PhysicsRayQueryParameters2D.create(global_position, body.global_position, 1)
+	var hit := get_world_2d().direct_space_state.intersect_ray(q)
+	return hit.is_empty() or hit["collider"] == body
 
 
 ## Луч от игрока до точки: нет ли между ними стены (слой 1)?
@@ -377,8 +411,6 @@ func _try_fire() -> void:
 	_kick = 1.0
 	if kind != "melee":
 		FX.flash(global_position + aim_dir * (24.0 + float(w["length"])), w["color"], 34.0, 0.08)
-		if float(w["shake"]) >= 2.0:
-			FX.light(global_position + aim_dir * 30.0, w["color"], 220.0, 1.0, 0.15)
 		velocity -= aim_dir * float(w["shake"]) * 18.0   # отдача толкает героя назад
 
 

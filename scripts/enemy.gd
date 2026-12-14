@@ -242,9 +242,17 @@ func _glitch_explode(player: Player) -> void:
 
 
 ## Враги немного отталкиваются друг от друга, чтобы не слипаться в одну точку.
+var _sep_cache := Vector2.ZERO
+
+
 func _separation() -> Vector2:
+	# Оптимизация: пересчитываем раз в 2 кадра, в остальные — берём прошлый результат
+	if (Engine.get_physics_frames() + get_instance_id()) % 2 == 1:
+		return _sep_cache
 	var push := Vector2.ZERO
-	for e in get_tree().get_nodes_in_group("enemies"):
+	for e in Global.game.enemies:
+		if not is_instance_valid(e):
+			continue
 		if e == self:
 			continue
 		var diff: Vector2 = global_position - e.global_position
@@ -252,6 +260,7 @@ func _separation() -> Vector2:
 		var d := diff.length()
 		if d < min_d and d > 0.01:
 			push += diff / d * (min_d - d) * 6.0
+	_sep_cache = push
 	return push
 
 
@@ -283,7 +292,7 @@ func take_damage(amount: float, dir := Vector2.ZERO) -> void:
 	_flash = 1.0
 	_pop = 1.0
 	_knock += dir * 220.0 * knockback_scale
-	FX.popup(global_position + Vector2(0, -radius), str(int(round(amount))), Color(1, 1, 1, 0.9), 15)
+	FX.damage_number(global_position + Vector2(0, -radius), amount)
 	Sfx.play("hit", 0.2)
 	if hp <= 0.0:
 		_die()
@@ -295,14 +304,13 @@ func _die() -> void:
 	dead = true
 	remove_from_group("enemies")
 	FX.burst(global_position, color, 22, 300.0, 0.55, 4.0)
-	FX.burst(global_position, Color.WHITE, 6, 160.0, 0.25, 3.0)
 	FX.flash(global_position, color, radius * 6.0, 0.3)
 	FX.ring(global_position, radius * 3.0, color, 0.3)
 	FX.shockwave(global_position, 0.35)
-	FX.light(global_position, color, 240.0, 1.0, 0.3)
 	FX.scorch(global_position, color, radius * 1.4)
 	FX.shake(4.0)
-	FX.hitstop(0.035)
+	if elite:
+		FX.hitstop(0.04)   # стоп-кадр только для элиты — частые паузы ощущаются как лаги
 	Sfx.play("die")
 	Global.add_kill(score_value * Global.floor_num, global_position)
 	Global.stat_kill(kind)

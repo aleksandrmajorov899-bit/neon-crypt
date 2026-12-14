@@ -61,6 +61,8 @@ var vibration := true      # настройка: вибрация
 var music_volume := 0.8    # настройка: громкость музыки 0..1
 var sfx_volume := 1.0      # настройка: громкость звуков 0..1
 var high_quality := true   # настройка: bloom и тени
+var fixed_joystick := false  # настройка: джойстик на месте или «плавающий»
+var show_fps := false        # настройка: показывать FPS
 var hitstop_until := 0     # до какого момента (мс) длится стоп-кадр
 var autotest := false  # режим автотеста — ничего не сохраняем
 
@@ -100,7 +102,7 @@ func _process(delta: float) -> void:
 
 ## Нужно ли показывать сенсорное управление.
 func use_touch() -> bool:
-	return OS.has_feature("mobile") or DisplayServer.is_touchscreen_available()
+	return OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() or OS.get_environment("NC_TOUCH") != ""
 
 
 # ---------------- Управление ----------------
@@ -312,6 +314,8 @@ func save_game() -> void:
 	cfg.set_value("settings", "music_volume", music_volume)
 	cfg.set_value("settings", "sfx_volume", sfx_volume)
 	cfg.set_value("settings", "high_quality", high_quality)
+	cfg.set_value("settings", "fixed_joystick", fixed_joystick)
+	cfg.set_value("settings", "show_fps", show_fps)
 	cfg.save(SAVE_PATH)
 
 
@@ -332,6 +336,8 @@ func load_save() -> void:
 	music_volume = cfg.get_value("settings", "music_volume", 0.8)
 	sfx_volume = cfg.get_value("settings", "sfx_volume", 1.0)
 	high_quality = cfg.get_value("settings", "high_quality", true)
+	fixed_joystick = cfg.get_value("settings", "fixed_joystick", false)
+	show_fps = cfg.get_value("settings", "show_fps", false)
 
 
 ## Применить громкость к звуковым шинам Music и SFX (их создаёт sfx.gd).

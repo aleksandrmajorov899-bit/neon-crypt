@@ -16,6 +16,8 @@ var pierce := 0       # перк «Сквозное сканирование»: 
 var split := 0        # «Рекурсия»: на сколько пуль делится при попадании во врага
 var homing := false   # «Брутфорс»: самонаведение на ближайшего врага
 var _dead := false
+var _home: Node2D = null
+var _home_t := 0.0
 var _hit: Array = []
 
 
@@ -52,15 +54,19 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	# Самонаведение: плавно поворачиваем скорость к ближайшему врагу
 	if homing:
-		var best: Node2D = null
-		var best_d := 420.0
-		for e in get_tree().get_nodes_in_group("enemies"):
-			var d: float = global_position.distance_to(e.global_position)
-			if d < best_d:
-				best_d = d
-				best = e
-		if best != null:
-			var want := velocity.angle_to(best.global_position - global_position)
+		_home_t -= delta
+		if _home_t <= 0.0 or _home == null or not is_instance_valid(_home):
+			_home_t = 0.12
+			_home = null
+			var best_d := 420.0
+			for e in Global.game.enemies:
+				if is_instance_valid(e):
+					var d: float = global_position.distance_to(e.global_position)
+					if d < best_d:
+						best_d = d
+						_home = e
+		if _home != null and is_instance_valid(_home):
+			var want := velocity.angle_to(_home.global_position - global_position)
 			velocity = velocity.rotated(clampf(want, -5.0 * delta, 5.0 * delta))
 	# Рикошет: заранее проверяем лучом, не врежемся ли в стену, и отражаем скорость
 	if bounces > 0:

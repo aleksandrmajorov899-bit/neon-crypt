@@ -14,6 +14,7 @@ var touch: TouchControls
 var rooms: Array = []
 var current_room: Room = null
 var game_over := false
+var enemies: Array = []   # кэш врагов: обновляется 1 раз за кадр физики (оптимизация)
 
 var _shake := 0.0
 var _flash := 0.0
@@ -24,6 +25,7 @@ var _waves: Array = []   # ударные волны: [мировая позиц
 
 func _ready() -> void:
 	Global.game = self
+	process_physics_priority = -100   # обновляем кэш раньше всех остальных
 	get_tree().paused = false
 
 	level_root = Node2D.new()
@@ -253,6 +255,12 @@ func damage_flash() -> void:
 
 func _exit_tree() -> void:
 	Engine.time_scale = 1.0
+
+
+## Оптимизация: один запрос списка врагов за кадр вместо сотен (раньше каждый враг,
+## пуля и дрон спрашивали дерево сцены сами).
+func _physics_process(_delta: float) -> void:
+	enemies = get_tree().get_nodes_in_group("enemies")
 
 
 func add_shake(amount: float) -> void:
