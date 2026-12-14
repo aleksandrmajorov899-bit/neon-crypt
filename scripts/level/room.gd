@@ -1,0 +1,322 @@
+class_name Room
+extends Node2D
+## Комната сектора. Отвечает за:
+##  - датчик входа игрока (Area2D);
+##  - двери, которые закрываются на время боя;
+##  - волны врагов и проверку зачистки;
+##  - награды после зачистки.
+## Состояния комнаты: не посещена -> бой -> зачищена.
+
+signal entered(room)
+signal cleared(room)
+
+var cell := Vector2i.ZERO
+var rect := Rect2()
+var type := "combat"       # start / combat / treasure / end
+var palette: Dictionary = {}
+var door_dirs: Array[Vector2i] = []
+var neighbours: Array = []
+var visited := false
+var is_cleared := false
+var in_combat := false
+
+var _doors: Array[StaticBody2D] = []
+var _door_rects: Array[Rect2] = []
+var _waves: Array = []
+var _alive := 0
+var _t := 0.0
+
+
+func _ready() -> void:
+	# Датчик входа: чуть меньше комнаты, чтобы игрок точно оказался внутри
+	var area := Area2D.new()
+	area.collision_layer = 0
+	area.collision_mask = 2
+	area.monitorable = false
+	var shape := RectangleShape2D.new()
+	shape.size = rect.size - Vector2(80, 80)
+	var cs := CollisionShape2D.new()
+	cs.shape = shape
+	cs.position = rect.get_center()
+	area.add_child(cs)
+	add_child(area)
+	area.body_entered.connect(_on_body_entered)
+
+	# Двери (изначально открыты: слой столкновений = 0)
+	for d in door_dirs:
+		var r := door_rect(d)
+		var body := StaticBody2D.new()
+		body.collision_layer = 0
+		body.collision_mask = 0
+		var ds := RectangleShape2D.new()
+		ds.size = r.size
+		var dcs := CollisionShape2D.new()
+		dcs.shape = ds
+		dcs.position = r.get_center()
+		body.add_child(dcs)
+		add_child(body)
+		_doors.append(body)
+		_door_rects.append(r)
+
+	if type == "start" or type == "treasure":
+		is_cleared = true
+	if type == "treasure":
+		call_deferred("_spawn_treasure")
+
+
+# ---------- Геометрия ----------
+func compute_walls() -> Array[Rect2]:
+	var T := LevelBuilder.T
+	var res: Array[Rect2] = []
+	var c := rect.get_center()
+	var x0 := rect.position.x - T
+	var x1 := rect.end.x + T
+	_wall_h(res, x0, x1, rect.position.y - T, c.x, door_dirs.has(Vector2i.UP))
+	_wall_h(res, x0, x1, rect.end.y, c.x, door_dirs.has(Vector2i.DOWN))
+	_wall_v(res, rect.position.x - T, rect.position.y, rect.end.y, c.y, door_dirs.has(Vector2i.LEFT))
+	_wall_v(res, rect.end.x, rect.position.y, rect.end.y, c.y, door_dirs.has(Vector2i.RIGHT))
+	return res
+
+
+## Горизонтальная стена; если есть дверь — две части с проёмом посередине.
+func _wall_h(res: Array[Rect2], x0: float, x1: float, y: float, cx: float, gap: bool) -> void:
+	var T := LevelBuilder.T
+	var half := LevelBuilder.D / 2
+	if gap:
+		res.append(Rect2(x0, y, (cx - half) - x0, T))
+		res.append(Rect2(cx + half, y, x1 - (cx + half), T))
+	else:
+		res.append(Rect2(x0, y, x1 - x0, T))
+
+
+func _wall_v(res: Array[Rect2], x: float, y0: float, y1: float, cy: float, gap: bool) -> void:
+	var T := LevelBuilder.T
+	var half := LevelBuilder.D / 2
+	if gap:
+		res.append(Rect2(x, y0, T, (cy - half) - y0))
+		res.append(Rect2(x, cy + half, T, y1 - (cy + half)))
+	else:
+		res.append(Rect2(x, y0, T, y1 - y0))
+
+
+func door_rect(d: Vector2i) -> Rect2:
+	var T := LevelBuilder.T
+	var D := LevelBuilder.D
+	var c := rect.get_center()
+	if d == Vector2i.RIGHT:
+		return Rect2(rect.end.x, c.y - D / 2, T, D)
+	if d == Vector2i.LEFT:
+		return Rect2(rect.position.x - T, c.y - D / 2, T, D)
+	if d == Vector2i.DOWN:
+		return Rect2(c.x - D / 2, rect.end.y, D, T)
+	return Rect2(c.x - D / 2, rect.position.y - T, D, T)
+
+
+# ---------- Логика ----------
+func _on_body_entered(body: Node) -> void:
+	if not body is Player:
+		return
+	visited = true
+	entered.emit(self)
+	if not is_cleared and not in_combat and (type == "combat" or type == "end"):
+		_start_combat()
+
+
+func _start_combat() -> void:
+	in_combat = true
+	_set_doors(true)
+	Sfx.play("door")
+	_waves = _make_waves()
+	var hud: HUD = Global.game.hud
+	if type == "end" and Global.floor_num == Global.FLOOR_COUNT:
+		hud.show_message("ЯДРО ВИРУСА ОБНАРУЖЕНО", Color(1.0, 0.3, 0.7), 2.5)
+		Sfx.play("boss")
+	elif type == "end":
+		hud.show_message("УЗЕЛ СТРАЖА: удержи позицию!", Color(1.0, 0.5, 0.3))
+	else:
+		hud.show_message("Заражённый блок! Двери заблокированы", Color(1.0, 0.35, 0.4), 1.5)
+	await get_tree().create_timer(0.6, false).timeout
+	_spawn_wave()
+
+
+func _set_doors(closed: bool) -> void:
+	for d in _doors:
+		# Меняем слой отложенно: нельзя менять физику во время обработки столкновений
+		d.set_deferred("collision_layer", 1 if closed else 0)
+	queue_redraw()
+
+
+## Состав волн зависит от сектора.
+func _make_waves() -> Array:
+	var f := Global.floor_num
+	if type == "end" and f == Global.FLOOR_COUNT:
+		return [["boss"]]
+	if type == "end":
+		return [_random_wave(4 + f, ["worm"]), _random_wave(5 + f, ["worm", "trojan"])]
+	var count := 2 if f < 3 else 3
+	var waves: Array = []
+	for i in count:
+		waves.append(_random_wave(3 + f + randi() % 2))
+	return waves
+
+
+func _random_wave(n: int, extra: Array = []) -> Array:
+	var pool := ["bug", "bug", "trojan", "glitch"]
+	if Global.floor_num >= 2:
+		pool.append_array(["worm", "trojan", "glitch"])
+	var wave: Array = extra.duplicate()
+	while wave.size() < n:
+		wave.append(pool.pick_random())
+	return wave
+
+
+func _spawn_wave() -> void:
+	if _waves.is_empty():
+		return
+	var wave: Array = _waves.pop_front()
+	for k in wave:
+		var pos := rect.get_center() if k == "boss" else _random_spawn_pos()
+		summon(k, pos)
+
+
+## Создать врага с предупреждающей меткой. Счётчик живых растёт сразу,
+## чтобы комната не считалась зачищенной, пока враг ещё «загружается».
+func summon(k: String, pos: Vector2) -> void:
+	_alive += 1
+	pos = pos.clamp(rect.position + Vector2(40, 40), rect.end - Vector2(40, 40))
+	var marker := SpawnMarker.new()
+	marker.position = pos
+	marker.color = Enemy.TYPES[k]["color"] if Enemy.TYPES.has(k) else Color(1, 0.2, 0.75)
+	marker.big = k == "boss"
+	marker.finished.connect(_spawn_enemy.bind(k, pos))
+	Global.game.entities.add_child(marker)
+
+
+func _spawn_enemy(k: String, pos: Vector2) -> void:
+	var e: Enemy
+	if k == "boss":
+		e = Boss.new()
+		Global.game.hud.set_boss(e)
+	else:
+		e = Enemy.new()
+		e.kind = k
+	e.room = self
+	e.position = pos
+	e.died.connect(_on_enemy_died)
+	Global.game.entities.add_child(e)
+
+
+func _random_spawn_pos() -> Vector2:
+	var player_pos: Vector2 = Global.game.player.global_position
+	var pos := rect.get_center()
+	for i in 20:
+		pos = Vector2(randf_range(rect.position.x + 60, rect.end.x - 60), randf_range(rect.position.y + 60, rect.end.y - 60))
+		if pos.distance_to(player_pos) > 220.0:
+			break
+	return pos
+
+
+func _on_enemy_died(_e: Enemy) -> void:
+	# Откладываем: смерть случается внутри обработки физики
+	call_deferred("_after_enemy_died")
+
+
+func _after_enemy_died() -> void:
+	_alive -= 1
+	if _alive > 0 or not in_combat:
+		return
+	if _waves.is_empty():
+		_clear()
+	else:
+		await get_tree().create_timer(0.8, false).timeout
+		_spawn_wave()
+
+
+func _clear() -> void:
+	in_combat = false
+	is_cleared = true
+	_set_doors(false)
+	Global.add_score(50)
+	cleared.emit(self)
+	if type == "end":
+		if Global.floor_num >= Global.FLOOR_COUNT:
+			Global.game.on_victory()
+		else:
+			Sfx.play("clear")
+			Global.game.hud.show_message("Страж повержен! Портал открыт", Color(0.4, 1.0, 0.8))
+			_spawn_pickup("portal", rect.get_center())
+			_spawn_pickup("health", rect.get_center() + Vector2(-80, 60), 2)
+			for i in 4:
+				_spawn_pickup("energy", rect.get_center() + Vector2(80 + i * 20, 60), 15)
+		return
+	Sfx.play("clear")
+	Global.game.hud.show_message("Блок очищен", palette["edge"], 1.2)
+	# Случайная награда
+	var r := randf()
+	var c := rect.get_center()
+	if r < 0.2:
+		_spawn_weapon(c)
+	elif r < 0.45:
+		_spawn_pickup("health", c, 1)
+	elif r < 0.8:
+		for i in 3:
+			_spawn_pickup("energy", c + Vector2(i * 24 - 24, 0), 15)
+
+
+func _spawn_treasure() -> void:
+	_spawn_weapon(rect.get_center())
+	for i in 4:
+		_spawn_pickup("energy", rect.get_center() + Vector2(-60 + i * 40, 90), 15)
+
+
+func _spawn_weapon(pos: Vector2) -> void:
+	var p := Pickup.new()
+	p.kind = "weapon"
+	p.weapon_id = Weapons.random_id(Global.game.player.weapons)
+	p.position = pos
+	Global.game.entities.add_child(p)
+
+
+func _spawn_pickup(k: String, pos: Vector2, value := 0) -> void:
+	var p := Pickup.new()
+	p.kind = k
+	p.value = value
+	p.position = pos
+	Global.game.entities.call_deferred("add_child", p)
+
+
+# Страховка к датчику входа: проверяем, не оказался ли игрок внутри комнаты
+func _physics_process(_delta: float) -> void:
+	if is_cleared and visited:
+		return
+	var p: Player = Global.game.player
+	if p != null and not p.dead and rect.grow(-48).has_point(p.global_position):
+		if not visited or (not is_cleared and not in_combat):
+			_on_body_entered(p)
+
+
+# ---------- Отрисовка дверей ----------
+func _process(delta: float) -> void:
+	if in_combat:
+		_t += delta
+		queue_redraw()
+
+
+func _draw() -> void:
+	if not in_combat:
+		return
+	var col := Color(1.0, 0.25, 0.3)
+	for r in _door_rects:
+		draw_rect(r, Color(0.2, 0.02, 0.04))
+		var pulse := 0.6 + 0.4 * sin(_t * 8.0)
+		draw_rect(r, Color(col, pulse), false, 3.0)
+		# диагональные полосы
+		var horizontal := r.size.x > r.size.y
+		var steps := int((r.size.x if horizontal else r.size.y) / 16.0)
+		for i in steps:
+			if horizontal:
+				var x := r.position.x + i * 16.0
+				draw_line(Vector2(x, r.end.y), Vector2(x + 12, r.position.y), Color(col, 0.6), 2.0)
+			else:
+				var y := r.position.y + i * 16.0
+				draw_line(Vector2(r.position.x, y + 12), Vector2(r.end.x, y), Color(col, 0.6), 2.0)
