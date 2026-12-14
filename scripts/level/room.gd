@@ -155,7 +155,9 @@ func _make_waves() -> Array:
 	if type == "end" and Global.is_boss_floor():
 		return [["boss"]]
 	if type == "end":
-		return [_random_wave(4 + f, ["worm"]), _random_wave(5 + f, ["worm", "trojan"])]
+		# Мини-босс сектора + сопровождение
+		var mini := "spam_server" if ((f - 1) % 3) + 1 == 1 else "giant_worm"
+		return [[mini], _random_wave(3 + f)]
 	var count := 2 if f < 3 else 3
 	var waves: Array = []
 	for i in count:
@@ -164,14 +166,23 @@ func _make_waves() -> Array:
 
 
 func _random_wave(n: int, extra: Array = []) -> Array:
-	var pool := ["bug", "bug", "trojan", "glitch"]
-	if Global.floor_num >= 2:
-		pool.append_array(["worm", "trojan", "glitch", "phantom"])
-	if Global.floor_num >= 3:
-		pool.append_array(["encryptor", "phantom"])
+	# У каждого сектора свой набор вирусов (в бесконечном режиме — по кругу и с примесью)
+	var sector := ((Global.floor_num - 1) % 3) + 1
+	var pools := {
+		1: ["bug", "bug", "trojan", "trojan", "glitch", "keylogger"],
+		2: ["worm", "phantom", "rootkit", "rootkit", "botnet", "trojan"],
+		3: ["encryptor", "ransomware", "turret", "phantom", "glitch", "worm"],
+	}
+	var pool: Array = pools[sector]
+	if Global.floor_num > 3:
+		pool = pool + [pools[(sector % 3) + 1].pick_random()]
 	var wave: Array = extra.duplicate()
 	while wave.size() < n:
-		wave.append(pool.pick_random())
+		var k: String = pool.pick_random()
+		if k == "botnet":
+			wave.append_array(["bot", "bot", "bot", "bot"])   # ботнет — стая из 4 ботов
+		else:
+			wave.append(k)
 	return wave
 
 
@@ -180,7 +191,7 @@ func _spawn_wave() -> void:
 		return
 	var wave: Array = _waves.pop_front()
 	for k in wave:
-		var pos := rect.get_center() if k == "boss" else _random_spawn_pos()
+		var pos := rect.get_center() if (k == "boss" or k == "spam_server" or k == "giant_worm") else _random_spawn_pos()
 		summon(k, pos)
 
 
@@ -192,7 +203,7 @@ func summon(k: String, pos: Vector2) -> void:
 	var marker := SpawnMarker.new()
 	marker.position = pos
 	marker.color = Enemy.TYPES[k]["color"] if Enemy.TYPES.has(k) else Color(1, 0.2, 0.75)
-	marker.big = k == "boss"
+	marker.big = k == "boss" or k == "spam_server" or k == "giant_worm"
 	marker.finished.connect(_spawn_enemy.bind(k, pos))
 	Global.game.entities.add_child(marker)
 
@@ -201,6 +212,10 @@ func _spawn_enemy(k: String, pos: Vector2) -> void:
 	var e: Enemy
 	if k == "boss":
 		e = Boss.new()
+		Global.game.hud.set_boss(e)
+	elif k == "spam_server" or k == "giant_worm":
+		e = MiniBoss.new()
+		e.kind = k
 		Global.game.hud.set_boss(e)
 	else:
 		e = Enemy.new()
@@ -289,7 +304,8 @@ func _spawn_props() -> void:
 		var b := Barrel.new()
 		b.position = pos
 		Global.game.entities.add_child(b)
-	if Global.floor_num >= 2 and randf() < 0.45:
+	Hazards.populate(self)
+	if Global.floor_num >= 3 and randf() < 0.35:
 		var trap := LaserTrap.new()
 		trap.room = self
 		if randf() < 0.5:

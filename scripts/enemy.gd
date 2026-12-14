@@ -14,6 +14,11 @@ const TYPES := {
 	"trojan": {"hp": 12.0, "speed": 95.0,  "radius": 15.0, "color": Color(1.0, 0.65, 0.2), "score": 15},
 	"worm":   {"hp": 38.0, "speed": 55.0,  "radius": 21.0, "color": Color(0.7, 0.4, 1.0),  "score": 30},
 	"glitch": {"hp": 6.0,  "speed": 215.0, "radius": 12.0, "color": Color(1.0, 1.0, 0.3),  "score": 15},
+	"keylogger": {"hp": 10.0, "speed": 75.0,  "radius": 13.0, "color": Color(1.0, 0.45, 0.2), "score": 25},
+	"rootkit":   {"hp": 18.0, "speed": 170.0, "radius": 15.0, "color": Color(0.35, 1.0, 0.45), "score": 30},
+	"bot":       {"hp": 3.0,  "speed": 235.0, "radius": 8.0,  "color": Color(0.6, 1.0, 0.4),  "score": 5},
+	"ransomware": {"hp": 22.0, "speed": 80.0, "radius": 16.0, "color": Color(1.0, 0.25, 0.45), "score": 35},
+	"turret":    {"hp": 30.0, "speed": 0.0,   "radius": 18.0, "color": Color(1.0, 0.4, 0.85), "score": 30},
 	"phantom":   {"hp": 14.0, "speed": 120.0, "radius": 14.0, "color": Color(0.6, 0.9, 1.0), "score": 25},
 	"encryptor": {"hp": 26.0, "speed": 70.0,  "radius": 17.0, "color": Color(0.3, 1.0, 0.5), "score": 35},
 	"shard":  {"hp": 22.0, "speed": 140.0, "radius": 15.0, "color": Color(1.0, 0.25, 0.45), "score": 40},
@@ -46,6 +51,11 @@ var elite := false
 var elite_trait := ""          # fast / armored / splitter
 var eshield := 0.0             # щит от «Шифровальщика»
 var _tele_t := 2.0
+var display_name := ""         # имя для полосы здоровья (боссы и мини-боссы)
+var burrowed := false          # руткит под землёй: неуязвим и невидим для прицела
+var _phase_t := 2.5
+var _aim_lock := Vector2.ZERO  # кейлоггер: зафиксированное направление выстрела
+var _trail_t := 0.0
 
 
 ## Оглушение (ультимейт игрока): враг замирает.
@@ -79,6 +89,8 @@ func _ready() -> void:
 func _init_stats() -> void:
 	var d: Dictionary = TYPES[kind]
 	var mult := (1.0 + 0.35 * (Global.floor_num - 1)) * Global.diff("hp")
+	if Global.game != null and Global.game.player != null and Global.game.player.perk("greedy") > 0:
+		mult *= 1.2   # проклятый перк «Жадный алгоритм»
 	max_hp = d["hp"] * mult
 	hp = max_hp
 	speed = d["speed"]
@@ -126,10 +138,13 @@ func _physics_process(delta: float) -> void:
 	desired += _separation()
 	velocity = desired + _knock
 	_knock = _knock.move_toward(Vector2.ZERO, 1200.0 * delta)
+	if kind == "turret":
+		_knock = Vector2.ZERO
+		velocity = Vector2.ZERO
 	move_and_slide()
 
 	# Урон касанием
-	if player != null and contact_damage > 0 and not dead:
+	if player != null and contact_damage > 0 and not dead and not burrowed:
 		if global_position.distance_to(player.global_position) < radius + Player.RADIUS - 2.0:
 			player.take_damage(contact_damage, (player.global_position - global_position).normalized())
 	queue_redraw()
@@ -163,6 +178,15 @@ func _ai(delta: float, player: Player) -> Vector2:
 			return dir.orthogonal() * _strafe * speed * 0.7
 
 		"worm":
+			if ((Global.floor_num - 1) % 3) + 1 == 2:
+				_trail_t -= delta
+				if _trail_t <= 0.0:
+					_trail_t = 0.7
+					var pool := Hazards.AcidPool.new()
+					pool.radius = 24.0
+					pool.lifetime = 3.5
+					pool.position = global_position
+					Global.game.entities.call_deferred("add_child", pool)
 			_shoot_t -= delta
 			if _shoot_t <= 0.0:
 				_shoot_t = 2.8
@@ -182,6 +206,77 @@ func _ai(delta: float, player: Player) -> Vector2:
 				Sfx.play("enemy_shoot")
 			var want := 240.0
 			return (dir.orthogonal() * _strafe + dir * clampf((dist - want) / 100.0, -1.0, 1.0)).normalized() * speed
+
+		"keylogger":
+			# Кейлоггер-снайпер: держит дистанцию, показывает лазерный прицел, затем мощный выстрел
+			_shoot_t -= delta
+			if _shoot_t < 0.9:
+				if _shoot_t > 0.25:
+					_aim_lock = dir   # прицел следит за игроком, в последние 0.25 с — фиксируется
+				if _shoot_t <= 0.0:
+					_shoot_t = 2.8
+					_shoot(_aim_lock, 720.0, Color(1.0, 0.3, 0.2), 2.0)
+					Sfx.play("laser", 0.1)
+				return Vector2.ZERO
+			if dist < 300.0:
+				return -dir * speed
+			elif dist > 460.0:
+				return dir * speed
+			return dir.orthogonal() * _strafe * speed
+
+		"rootkit":
+			# Руткит: на поверхности стреляет кольцом, потом зарывается и выныривает под игроком
+			_phase_t -= delta
+			if not burrowed:
+				_shoot_t -= delta
+				if _shoot_t <= 0.0:
+					_shoot_t = 1.6
+					for i in 6:
+						_shoot(Vector2.from_angle(i * TAU / 6.0 + _t), 190.0)
+				if _phase_t <= 0.0:
+					burrowed = true
+					_phase_t = 2.2
+					FX.burst(global_position, color, 12, 160.0, 0.3)
+				return dir.orthogonal() * _strafe * speed * 0.3
+			if _phase_t <= 0.0:
+				burrowed = false
+				_phase_t = 2.8
+				FX.ring(global_position, 70.0, color, 0.35)
+				if dist < 70.0:
+					player.take_damage(1, dir)
+				return Vector2.ZERO
+			return dir * speed * (0.3 if _phase_t < 0.5 else 1.0)
+
+		"bot":
+			# Бот из ботнета: быстрый, мелкий, бежит стаей
+			return (dir + Vector2.from_angle(_t * 4.0 + get_instance_id()) * 0.6).normalized() * speed
+
+		"ransomware":
+			# Вымогатель: медленные «замки», попадание шифрует оружие (нельзя сменить)
+			_shoot_t -= delta
+			if _shoot_t <= 0.0 and _can_see(player.global_position):
+				_shoot_t = 2.2
+				var b := _shoot(dir, 200.0, Color(1.0, 0.25, 0.45))
+				b.effect = "lock"
+				b.effect_time = 3.0
+				b.shape = "square"
+				b.radius = 8.0
+				Sfx.play("enemy_shoot")
+			return dir.orthogonal() * _strafe * speed + (dir * speed * 0.5 if dist > 350.0 else Vector2.ZERO)
+
+		"turret":
+			# Сетевая турель: стоит на месте, очереди по 3 пули
+			_shoot_t -= delta
+			if _shoot_t <= 0.0 and _can_see(player.global_position):
+				_shoot_t = 2.0
+				for i in 3:
+					get_tree().create_timer(i * 0.15, false).timeout.connect(func():
+						if not dead and is_instance_valid(self):
+							var p2 := _player()
+							if p2 != null:
+								_shoot((p2.global_position - global_position).normalized(), 300.0))
+				Sfx.play("enemy_shoot")
+			return Vector2.ZERO
 
 		"phantom":
 			# Фантом: исчезает и появляется рядом с игроком, сразу даёт очередь
@@ -234,6 +329,7 @@ func _ai(delta: float, player: Player) -> Vector2:
 func _glitch_explode(player: Player) -> void:
 	if player.global_position.distance_to(global_position) < 90.0:
 		player.take_damage(2, (player.global_position - global_position).normalized())
+		player.add_debuff("noise", 3.0)
 	FX.ring(global_position, 90.0, color)
 	FX.shockwave(global_position, 1.0)
 	FX.light(global_position, color, 360.0, 1.5, 0.4)
@@ -271,13 +367,36 @@ func _can_see(to: Vector2) -> bool:
 	return get_world_2d().direct_space_state.intersect_ray(q).is_empty()
 
 
-func _shoot(dir: Vector2, spd: float, col := Color(1.0, 0.35, 0.3)) -> void:
-	var b := Bullet.new().setup(global_position + dir * (radius + 4.0), dir * spd * Global.diff("bullet"), 1.0, col, 6.0, false)
+## Выстрел врага. Вид и свойства пули зависят от сектора:
+##   1 — оранжевые шары; 2 — кислотные (замедляют); 3 — пурпурные ромбы с лёгким наведением.
+func _shoot(dir: Vector2, spd: float, col := Color(0, 0, 0, 0), dmg := 1.0) -> Bullet:
+	var sector := ((Global.floor_num - 1) % 3) + 1
+	var b := Bullet.new()
+	var c := col
+	match sector:
+		1:
+			if c.a == 0.0:
+				c = Color(1.0, 0.55, 0.2)
+		2:
+			if c.a == 0.0:
+				c = Color(0.45, 1.0, 0.3)
+			b.effect = "slow"
+			b.effect_time = 1.2
+		3:
+			if c.a == 0.0:
+				c = Color(1.0, 0.3, 0.8)
+			b.shape = "diamond"
+			if kind != "boss":
+				b.seek = 0.9
+	b.setup(global_position + dir * (radius + 4.0), dir * spd * Global.diff("bullet"), dmg, c, 6.0, false)
 	Global.game.entities.add_child(b)
+	return b
 
 
 func take_damage(amount: float, dir := Vector2.ZERO) -> void:
 	if dead:
+		return
+	if burrowed:
 		return
 	if elite and elite_trait == "armored":
 		amount *= 0.5
@@ -320,6 +439,8 @@ func _die() -> void:
 	if p != null:
 		p.add_ult(14.0 if kind != "boss" else 0.0)
 		if p.perk("vampire") > 0 and Global.kills % 8 == 0:
+			p.heal(1)
+		if p.perk("parasite") > 0 and randf() < 0.15:
 			p.heal(1)
 	_drop()
 	if elite and elite_trait == "splitter" and room != null:
@@ -382,6 +503,52 @@ func _draw() -> void:
 			_draw_worm(col, dark)
 		"glitch":
 			_draw_glitch(col)
+		"keylogger":
+			# корпус-«клавиша» и лазерный прицел
+			draw_rect(Rect2(-radius, -radius * 0.7, radius * 2, radius * 1.4), dark)
+			draw_rect(Rect2(-radius, -radius * 0.7, radius * 2, radius * 1.4), col, false, 2.5)
+			draw_rect(Rect2(-radius * 0.5, -radius * 0.25, radius, radius * 0.5), Color(col, 0.7))
+			if _shoot_t < 0.9 and _shoot_t > 0.0:
+				var locked := _shoot_t <= 0.25
+				draw_line(Vector2.ZERO, _aim_lock * 900.0, Color(1, 0.1, 0.1, 0.9 if locked else 0.35), 3.0 if locked else 1.5)
+		"rootkit":
+			if burrowed:
+				# под землёй: только бугор и трещины
+				draw_arc(Vector2.ZERO, radius * 1.2, 0, TAU, 16, Color(col, 0.35), 2.0, true)
+				for i in 4:
+					var a := i * TAU / 4.0 + _t
+					draw_line(Vector2.from_angle(a) * 6.0, Vector2.from_angle(a + 0.3) * radius * 1.3, Color(col, 0.4), 1.5)
+			else:
+				var pts := PackedVector2Array()
+				for i in 5:
+					pts.append(Vector2.from_angle(-PI / 2 + i * TAU / 5.0) * radius)
+				draw_colored_polygon(pts, dark)
+				pts.append(pts[0])
+				draw_polyline(pts, col, 2.5, true)
+				draw_circle(Vector2.ZERO, 4.0, col)
+		"bot":
+			draw_circle(Vector2.ZERO, radius, dark)
+			draw_arc(Vector2.ZERO, radius, 0, TAU, 12, col, 2.0, true)
+			draw_circle(Vector2.ZERO, 2.5, Color.WHITE)
+		"ransomware":
+			# сундук с замком
+			draw_rect(Rect2(-radius, -radius * 0.4, radius * 2, radius * 1.3), dark)
+			draw_rect(Rect2(-radius, -radius * 0.4, radius * 2, radius * 1.3), col, false, 2.5)
+			draw_arc(Vector2(0, -radius * 0.4), radius * 0.55, PI, TAU, 12, col, 3.0, true)
+			draw_circle(Vector2(0, radius * 0.2), 4.0, Color.WHITE)
+			draw_line(Vector2(0, radius * 0.2), Vector2(0, radius * 0.6), Color.WHITE, 2.0)
+		"turret":
+			var p := _player()
+			var aim := Vector2.RIGHT
+			if p != null:
+				aim = (p.global_position - global_position).normalized()
+			var hex := PackedVector2Array()
+			for i in 7:
+				hex.append(Vector2.from_angle(i * TAU / 6.0) * radius)
+			draw_colored_polygon(hex, dark)
+			draw_polyline(hex, col, 2.5, true)
+			draw_line(Vector2.ZERO, aim * radius * 1.4, col, 6.0)
+			draw_circle(Vector2.ZERO, 5.0, Color.WHITE)
 		"phantom":
 			var f := Vector2.RIGHT.rotated(_t * 0.5)
 			var tri := PackedVector2Array([f * radius * 1.3, f.rotated(2.4) * radius, f.rotated(-2.4) * radius])

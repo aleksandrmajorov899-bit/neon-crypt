@@ -74,7 +74,7 @@ func _ready() -> void:
 	var rec := "Рекорд: %d    Лучший сектор: %d/%d    Побед: %d" % [Global.best_score, Global.best_floor, Global.FLOOR_COUNT, Global.wins]
 	_main_box.add_child(UiKit.label(rec, 20, Color(1, 1, 1, 0.6)))
 
-	var ver := UiKit.label("v1.5 · Godot 4", 14, Color(1, 1, 1, 0.35))
+	var ver := UiKit.label("v1.6 · Godot 4", 14, Color(1, 1, 1, 0.35))
 	ver.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	ver.offset_left = -200
 	ver.offset_top = -30

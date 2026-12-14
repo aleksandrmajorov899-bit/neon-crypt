@@ -26,6 +26,7 @@ var _cine_tween: Tween
 var _overlay: Control = null
 var _overlay_kind := ""
 var _shown_score := 0
+var _noise: Control
 
 
 func _ready() -> void:
@@ -141,6 +142,14 @@ func _ready() -> void:
 	add_child(_subtitle)
 
 	# Глитч-переход (шейдер glitch.gdshader поверх всего)
+	# Помехи на экране (дебафф «Помехи»)
+	_noise = NoiseView.new()
+	_noise.player = player
+	_noise.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_noise.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_noise)
+	move_child(_noise, 0)
+
 	_fade_rect = ColorRect.new()
 	_fade_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -167,9 +176,12 @@ func _process(_delta: float) -> void:
 	_stats.queue_redraw()
 	_minimap.queue_redraw()
 	_combo.queue_redraw()
+	if player.has_debuff("noise") or _noise.get("was_on"):
+		_noise.queue_redraw()
 	if boss != null and is_instance_valid(boss) and not boss.dead:
 		_boss_bar.visible = true
 		_boss_bar.value = boss.hp / boss.max_hp
+		_boss_bar.title = boss.display_name
 		_boss_bar.queue_redraw()
 	else:
 		_boss_bar.visible = false
@@ -370,8 +382,15 @@ func show_perks(options: Array, on_pick: Callable) -> void:
 		var d: Dictionary = Perks.DATA[id]
 		var col: Color = d["color"]
 		var lvl := game.player.perk(id)
-		var b := UiKit.button("%s\n\n%s%s" % [d["name"], d["desc"], ("\n\nуровень %d → %d" % [lvl, lvl + 1]) if lvl > 0 else ""], 22)
-		b.custom_minimum_size = Vector2(320, 250)
+		var txt := "%s\n\n%s" % [d["name"], d["desc"]]
+		if Perks.is_cursed(id):
+			txt = "ПРОКЛЯТЫЙ\n%s\n\n+ %s\n− %s" % [d["name"], d["desc"], d["minus"]]
+		elif lvl > 0:
+			txt += "\n\nуровень %d → %d" % [lvl, lvl + 1]
+		for sid in Perks.completes(game.player.perks, id):
+			txt += "\n\n>> СИНЕРГИЯ: " + Perks.SYNERGIES[sid]["name"]
+		var b := UiKit.button(txt, 20)
+		b.custom_minimum_size = Vector2(290 if options.size() > 3 else 320, 270)
 		b.text = "\n\n" + b.text
 		var icon_id: String = id
 		var icon_col: Color = col
@@ -588,6 +607,18 @@ class StatsPanel extends Control:
 			if int(player.perks[id]) > 1:
 				draw_string(FX.font, cell.position + Vector2(20, 29), str(player.perks[id]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
 			i += 1
+		# Дебаффы: цветные плашки с таймером
+		var dy := 214.0 if not player.perks.is_empty() else 176.0
+		var dx := 0.0
+		for id in player.debuffs:
+			var info: Array = Player.DEBUFF_INFO[id]
+			var dc: Color = info[1]
+			var txt := "%s %.0f" % [info[0], ceil(float(player.debuffs[id]))]
+			var w := FX.font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 14
+			draw_rect(Rect2(dx, dy, w, 22), Color(dc, 0.25))
+			draw_rect(Rect2(dx, dy, w, 22), dc, false, 1.5)
+			draw_string(FX.font, Vector2(dx + 7, dy + 16), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, dc)
+			dx += w + 6
 		# Заряд ультимейта «Сканер»
 		var uk := player.ult / 100.0
 		var ucol := Color(0.6, 1.0, 1.0) if uk < 1.0 else Color.WHITE.lerp(Color(0.6, 1.0, 1.0), 0.5 + 0.5 * sin(_t * 8.0))
@@ -653,6 +684,23 @@ class ComboView extends Control:
 		draw_rect(Rect2(size.x - 140, 62, 140 * k, 4), col)
 
 
+## Экранные помехи: случайные горизонтальные полосы, пока действует дебафф «Помехи».
+class NoiseView extends Control:
+	var player: Player
+	var was_on := false
+
+	func _draw() -> void:
+		was_on = player != null and player.has_debuff("noise")
+		if not was_on:
+			return
+		for i in 18:
+			var y := randf() * size.y
+			draw_rect(Rect2(0, y, size.x, randf_range(1.0, 4.0)), Color(1, 1, 1, randf_range(0.03, 0.12)))
+		for i in 3:
+			var y := randf() * size.y
+			draw_rect(Rect2(randf_range(-40, 0), y, size.x, randf_range(6, 18)), Color(randf(), 1.0, randf(), 0.06))
+
+
 ## Содержимое экрана «Сборка».
 class BuildView extends Control:
 	var player: Player
@@ -674,8 +722,17 @@ class BuildView extends Control:
 			var pc: Color = d.get("color", Color.WHITE)
 			Icons.draw(self, id, Vector2(x0 + 18, y + 22), 12.0, pc)
 			draw_string(FX.font, Vector2(x0 + 44, y + 20), "%s  ур. %d" % [d.get("name", id), int(player.perks[id])], HORIZONTAL_ALIGNMENT_LEFT, -1, 17, pc)
-			draw_string(FX.font, Vector2(x0 + 44, y + 38), d.get("desc", ""), HORIZONTAL_ALIGNMENT_LEFT, s.x * 0.45, 13, Color(1, 1, 1, 0.6))
+			var desc: String = d.get("desc", "")
+			if d.has("minus"):
+				desc = "+ " + desc + "   − " + d["minus"]
+			draw_string(FX.font, Vector2(x0 + 44, y + 38), desc, HORIZONTAL_ALIGNMENT_LEFT, s.x * 0.45, 13, Color(1, 1, 1, 0.6))
 			y += 48
+		# Активные синергии
+		for sid in Perks.SYNERGIES:
+			if player.has_syn(sid):
+				var sd: Dictionary = Perks.SYNERGIES[sid]
+				draw_string(FX.font, Vector2(x0, y + 22), "СИНЕРГИЯ «%s»: %s" % [sd["name"], sd["desc"]], HORIZONTAL_ALIGNMENT_LEFT, s.x * 0.48, 15, Color(1.0, 0.85, 0.3))
+				y += 26
 		# Правая колонка — оружие и итоговые множители
 		var x1 := s.x * 0.56
 		y = 130.0
@@ -750,11 +807,12 @@ class Minimap extends Control:
 ## Шкала здоровья босса.
 class BossBar extends Control:
 	var value := 1.0
+	var title := ""
 
 	func _draw() -> void:
 		var font := FX.font
 		var col := Color(1.0, 0.25, 0.7) if value > 0.5 else Color(1.0, 0.2, 0.25)
-		draw_string(font, Vector2(0, 14), "ЯДРО ВИРУСА  ROT.core", HORIZONTAL_ALIGNMENT_CENTER, size.x, 17, col)
+		draw_string(font, Vector2(0, 14), title, HORIZONTAL_ALIGNMENT_CENTER, size.x, 17, col)
 		var r := Rect2(0, 20, size.x, 16)
 		draw_rect(r, Color(0, 0, 0, 0.6))
 		draw_rect(Rect2(r.position, Vector2(r.size.x * value, r.size.y)), col)

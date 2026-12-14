@@ -205,6 +205,10 @@ func offer_perks() -> void:
 	if game_over or player.dead:
 		return
 	var options := Perks.roll(player.perks)
+	if randf() < 0.5:
+		var cursed := Perks.roll_cursed(player.perks)
+		if cursed != "":
+			options.append(cursed)
 	if options.is_empty():
 		return
 	hud.show_perks(options, player.apply_perk)

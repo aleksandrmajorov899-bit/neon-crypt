@@ -50,6 +50,32 @@ var _no_energy_msg := 0.0
 var _kick := 0.0          # отдача оружия (сдвиг назад после выстрела)
 var _target: Node2D = null
 var _light: PointLight2D
+## Дебаффы: id -> оставшееся время. slow — замедление, noise — помехи (нет автоприцела),
+## lock — шифрование (нельзя сменить оружие), leak — утечка энергии.
+var debuffs: Dictionary = {}
+var _leak_acc := 0.0
+var _heat := 0.0           # перегрев (проклятый перк «Разгон без охлаждения»)
+var _overheat := 0.0
+var _drain_t := 10.0       # «Паразит»: утечка вне боя
+const DEBUFF_INFO := {
+	"slow": ["Коррозия", Color(0.45, 1.0, 0.3)],
+	"noise": ["Помехи", Color(1.0, 1.0, 0.4)],
+	"lock": ["Шифрование", Color(1.0, 0.3, 0.45)],
+	"leak": ["Утечка", Color(0.4, 0.6, 1.0)],
+}
+
+
+func add_debuff(id: String, sec: float) -> void:
+	if dead:
+		return
+	var had := debuffs.has(id)
+	debuffs[id] = maxf(float(debuffs.get(id, 0.0)), sec)
+	if not had and sec > 0.5:
+		FX.popup(global_position + Vector2(0, -44), DEBUFF_INFO[id][0] + "!", DEBUFF_INFO[id][1], 18)
+
+
+func has_debuff(id: String) -> bool:
+	return debuffs.has(id)
 var _target_t := 0.0
 var _ghost_t := 0.0
 var _thrusters: CPUParticles2D
@@ -160,8 +186,14 @@ func perk(id: String) -> int:
 
 
 func apply_perk(id: String) -> void:
+	var new_syn := Perks.completes(perks, id)
 	perks[id] = perk(id) + 1
 	Global.stats["perks"] = int(Global.stats.get("perks", 0)) + 1
+	for sid in new_syn:
+		var sd: Dictionary = Perks.SYNERGIES[sid]
+		FX.popup(global_position + Vector2(0, -70), "СИНЕРГИЯ: " + sd["name"], Color(1.0, 0.85, 0.3), 26)
+		FX.ring(global_position, 160.0, Color(1.0, 0.85, 0.3), 0.6)
+		Sfx.play("win")
 	if Global.stats["perks"] >= 5:
 		Global.unlock("perks5")
 	match id:
@@ -174,20 +206,42 @@ func apply_perk(id: String) -> void:
 		"drone":
 			if Global.game != null:
 				Global.game.spawn_drones()
+		"glass":
+			max_hp = maxi(1, max_hp - 2)
+			hp = mini(hp, max_hp)
 	var d: Dictionary = Perks.DATA[id]
 	FX.popup(global_position + Vector2(0, -40), d["name"], d["color"], 22)
 	FX.ring(global_position, 90.0, d["color"], 0.5)
 	Sfx.play("clear")
 
 
+## Активна ли синергия (собраны все нужные перки).
+func has_syn(sid: String) -> bool:
+	for n in Perks.SYNERGIES[sid]["need"]:
+		if perk(n) == 0:
+			return false
+	return true
+
+
 func damage_mult() -> float:
+	var m := _base_damage_mult()
+	if perk("glass") > 0:
+		m *= 1.6
+	if perk("berserk") > 0:
+		m *= 1.0 + (1.0 - float(hp) / max_hp)   # до x2 при почти нулевом HP
+	if has_syn("pipeline"):
+		m *= 1.2
+	return m
+
+
+func _base_damage_mult() -> float:
 	return 1.0 + 0.25 * perk("damage")
 
 
 ## Заряд ультимейта за убийство.
 func add_ult(amount: float) -> void:
 	var was_full := ult >= 100.0
-	ult = minf(100.0, ult + amount * (1.0 + 0.5 * perk("ult")))
+	ult = minf(100.0, ult + amount * (1.0 + 0.5 * perk("ult")) * (0.5 if perk("darkscan") > 0 else 1.0))
 	if ult >= 100.0 and not was_full:
 		FX.popup(global_position + Vector2(0, -46), "СКАНЕР ГОТОВ!", Color.WHITE, 22)
 		Sfx.play("pickup")
@@ -200,7 +254,8 @@ func ultimate() -> void:
 		return
 	ult = 0.0
 	Global.unlock("ult")
-	var r := 650.0
+	var dark := perk("darkscan") > 0
+	var r := 650.0 * (1.4 if dark else 1.0)
 	for b in get_tree().get_nodes_in_group("enemy_bullets"):
 		if b.global_position.distance_to(global_position) < r:
 			FX.burst(b.global_position, Color(0.6, 1.0, 1.0), 4, 100.0, 0.2)
@@ -208,7 +263,7 @@ func ultimate() -> void:
 	for e in get_tree().get_nodes_in_group("enemies"):
 		if e.global_position.distance_to(global_position) < r:
 			e.stun(1.6)
-			e.take_damage(30.0 * damage_mult(), (e.global_position - global_position).normalized())
+			e.take_damage(30.0 * damage_mult() * (2.0 if dark else 1.0), (e.global_position - global_position).normalized())
 	FX.ring(global_position, r, Color(0.6, 1.0, 1.0), 0.7)
 	FX.ring(global_position, r * 0.6, Color.WHITE, 0.5)
 	FX.flash(global_position, Color(0.6, 1.0, 1.0), 500.0, 0.6)
@@ -240,6 +295,16 @@ func _physics_process(delta: float) -> void:
 	_kick = move_toward(_kick, 0.0, delta * 8.0)
 	_since_hit += delta
 	_regen_shield(delta)
+	# Таймеры дебаффов
+	for id in debuffs.keys():
+		debuffs[id] -= delta
+		if debuffs[id] <= 0.0:
+			debuffs.erase(id)
+	if has_debuff("leak"):
+		_leak_acc += 12.0 * delta    # утечка: 12 энергии в секунду
+		if _leak_acc >= 1.0:
+			energy = maxi(0, energy - int(_leak_acc))
+			_leak_acc -= int(_leak_acc)
 
 	# Движение: клавиатура или виртуальный джойстик
 	var input := Input.get_vector("move_left", "move_right", "move_up", "move_down")
@@ -254,6 +319,8 @@ func _physics_process(delta: float) -> void:
 	if dash_pressed and _dash_cd <= 0.0:
 		_dash_t = DASH_TIME
 		_dash_cd = DASH_COOLDOWN * (0.5 if perk("dash") > 0 else 1.0)
+		if has_syn("phase") and shield < max_shield:
+			shield += 1
 		_dash_dir = move_dir
 		Sfx.play("dash")
 		FX.burst(global_position, Color(0.3, 0.9, 1.0), 10, 160.0, 0.3)
@@ -266,7 +333,7 @@ func _physics_process(delta: float) -> void:
 			_ghost_t = 0.03
 			_spawn_ghost()
 	else:
-		velocity = velocity.lerp(input * SPEED * speed_mult * (1.0 + 0.15 * perk("speed")), minf(1.0, delta * 14.0))
+		velocity = velocity.lerp(input * SPEED * speed_mult * (1.0 + 0.15 * perk("speed")) * (0.6 if has_debuff("slow") else 1.0), minf(1.0, delta * 14.0))
 	move_and_slide()
 
 	# Двигатели работают при движении и бьют назад
@@ -293,9 +360,30 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_just_pressed("ultimate") or (touch != null and touch.consume("ult")):
 		ultimate()
 
-	# Стрельба
-	if Input.is_action_pressed("fire") or (touch != null and touch.fire_held):
+	# Стрельба (+ перегрев для «Разгона без охлаждения»)
+	var firing := Input.is_action_pressed("fire") or (touch != null and touch.fire_held)
+	if _overheat > 0.0:
+		_overheat -= delta
+	elif firing:
 		_try_fire()
+		if perk("overclock") > 0:
+			_heat += delta
+			if _heat > 3.0:
+				_heat = 0.0
+				_overheat = 1.5
+				FX.popup(global_position + Vector2(0, -40), "ПЕРЕГРЕВ!", Color(1.0, 0.45, 0.1), 20)
+				Sfx.play("empty")
+	else:
+		_heat = maxf(0.0, _heat - delta * 1.5)
+
+	# «Паразит»: вне боя целостность медленно утекает
+	if perk("parasite") > 0 and Global.game != null and (Global.game.current_room == null or not Global.game.current_room.in_combat):
+		_drain_t -= delta
+		if _drain_t <= 0.0:
+			_drain_t = 10.0
+			if hp > 1:
+				hp -= 1
+				FX.popup(global_position + Vector2(0, -30), "−1 HP", Color(0.6, 0.1, 0.3), 16)
 
 	queue_redraw()
 
@@ -310,6 +398,10 @@ func interact() -> void:
 
 
 func swap_weapon() -> void:
+	if has_debuff("lock"):
+		FX.popup(global_position + Vector2(0, -34), "Оружие зашифровано!", Color(1.0, 0.3, 0.45), 16)
+		Sfx.play("empty")
+		return
 	if weapons.size() > 1:
 		current = (current + 1) % weapons.size()
 		Sfx.play("ui")
@@ -335,7 +427,7 @@ func _update_aim() -> void:
 		if to_mouse.length() > 4.0:
 			aim_dir = to_mouse.normalized()
 		return
-	if not Global.aim_assist:
+	if not Global.aim_assist or has_debuff("noise"):
 		aim_dir = move_dir
 		return
 	# Автоприцел: цель ищем раз в 0.1 с (лучи — дорогие), между поисками держим старую
@@ -358,7 +450,7 @@ func _find_target() -> Node2D:
 	var best: Node2D = null
 	var best_d := AIM_RANGE
 	for e in Global.game.enemies:
-		if not is_instance_valid(e) or e.dead:
+		if not is_instance_valid(e) or e.dead or e.burrowed:
 			continue
 		var d: float = global_position.distance_to(e.global_position)
 		if d < best_d and _has_line_of_sight(e.global_position):
@@ -401,6 +493,12 @@ func _try_fire() -> void:
 		return
 	var w: Dictionary = Weapons.DATA[weapons[current]]
 	var cost: int = int(ceil(float(w["cost"]) * (1.0 - 0.3 * perk("economy"))))
+	if perk("blood") > 0 and cost > 0:
+		# «Кровавая энергия»: энергия не тратится, но иногда выстрел стоит здоровья
+		if randf() < 0.1 and hp > 1:
+			hp -= 1
+			FX.popup(global_position + Vector2(0, -30), "−1 HP", Color(0.9, 0.1, 0.2), 16)
+		cost = 0
 	if energy < cost:
 		if _no_energy_msg <= 0.0:
 			FX.popup(global_position + Vector2(0, -34), "Нет энергии!", Color(0.4, 0.6, 1.0))
@@ -409,7 +507,7 @@ func _try_fire() -> void:
 		_cooldown = 0.25
 		return
 	energy -= cost
-	_cooldown = float(w["cooldown"]) * pow(0.8, perk("rapid"))
+	_cooldown = float(w["cooldown"]) * pow(0.8, perk("rapid")) * (0.714 if perk("overclock") > 0 else 1.0)
 	var kind: String = w["kind"]
 	match kind:
 		"bullet", "rocket":
@@ -441,6 +539,7 @@ func _fire_bullets(w: Dictionary, is_rocket: bool) -> void:
 		var spd: float = w["speed"] * randf_range(0.92, 1.05)
 		var b := Bullet.new().setup(muzzle, dir * spd, float(w["damage"]) * damage_mult(), w["color"], w["size"], true)
 		b.bounces = perk("ricochet")
+		b.chaos = has_syn("chaos")
 		b.split = w.get("split", 0)
 		b.homing = w.get("homing", false)
 		b.pierce = perk("pierce")
@@ -485,7 +584,7 @@ func _swing(w: Dictionary) -> void:
 
 # --------- Здоровье ---------
 func _regen_shield(delta: float) -> void:
-	if shield >= max_shield or _since_hit < SHIELD_DELAY:
+	if shield >= max_shield or _since_hit < SHIELD_DELAY or perk("berserk") > 0:
 		_shield_acc = 0.0
 		return
 	_shield_acc += delta

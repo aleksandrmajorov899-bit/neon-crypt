@@ -15,6 +15,11 @@ var bounces := 0      # перк «Рикошет»: сколько раз от�
 var pierce := 0       # перк «Сквозное сканирование»: сколько врагов пробить
 var split := 0        # «Рекурсия»: на сколько пуль делится при попадании во врага
 var homing := false   # «Брутфорс»: самонаведение на ближайшего врага
+var effect := ""      # дебафф, который пуля врага накладывает на игрока (slow / lock / leak / noise)
+var effect_time := 1.5
+var shape := "round"  # round / diamond / square — у каждого сектора свой вид вражеских пуль
+var seek := 0.0       # сила наведения вражеской пули на игрока (рад/с)
+var chaos := false    # синергия «Луч хаоса»
 var _dead := false
 var _home: Node2D = null
 var _home_t := 0.0
@@ -52,6 +57,12 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	# Вражеские пули 3-го сектора слегка доворачивают к игроку
+	if seek > 0.0 and Global.game != null:
+		var p: Player = Global.game.player
+		if p != null and not p.dead:
+			var want_p := velocity.angle_to(p.global_position - global_position)
+			velocity = velocity.rotated(clampf(want_p, -seek * delta, seek * delta))
 	# Самонаведение: плавно поворачиваем скорость к ближайшему врагу
 	if homing:
 		_home_t -= delta
@@ -79,6 +90,9 @@ func _physics_process(delta: float) -> void:
 			global_position = hit["position"] + n * (radius + 1.0)
 			bounces -= 1
 			life = maxf(life, 0.8)
+			if chaos:
+				velocity *= 1.5
+				pierce += 1
 			FX.burst(global_position, color, 5, 120.0, 0.2, 2.0)
 			queue_redraw()
 			return
@@ -106,6 +120,8 @@ func _on_body_entered(body: Node) -> void:
 		_explode()
 	elif body.has_method("take_damage"):
 		body.take_damage(damage, velocity.normalized())
+		if effect != "" and body is Player:
+			body.add_debuff(effect, effect_time)
 		if split > 0 and body is Enemy:
 			_split()
 	FX.burst(global_position, color, 7, 160.0, 0.25, 2.5)
@@ -153,5 +169,14 @@ func _draw() -> void:
 		return
 	draw_line(Vector2(-tail, 0), Vector2.ZERO, Color(color, 0.35), radius * 1.6)
 	draw_line(Vector2(-tail * 0.5, 0), Vector2.ZERO, Color(color, 0.8), radius * 1.1)
-	draw_circle(Vector2.ZERO, radius, color)
-	draw_circle(Vector2.ZERO, radius * 0.55, Color.WHITE)
+	match shape:
+		"diamond":
+			var r := radius * 1.3
+			draw_colored_polygon(PackedVector2Array([Vector2(r, 0), Vector2(0, r * 0.7), Vector2(-r, 0), Vector2(0, -r * 0.7)]), color)
+			draw_circle(Vector2.ZERO, radius * 0.4, Color.WHITE)
+		"square":
+			draw_rect(Rect2(-radius, -radius, radius * 2, radius * 2), color)
+			draw_rect(Rect2(-radius * 0.5, -radius * 0.5, radius, radius), Color.WHITE)
+		_:
+			draw_circle(Vector2.ZERO, radius, color)
+			draw_circle(Vector2.ZERO, radius * 0.55, Color.WHITE)

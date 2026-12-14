@@ -74,20 +74,18 @@ func _run() -> void:
 		for r in g.rooms:
 			if r.type == "end":
 				end_room = r
+		var cur := Global.floor_num
 		await _clear_room(g, end_room, true)
-		if Global.floor_num < Global.FLOOR_COUNT:
-			var cur := Global.floor_num
-			p.global_position = end_room.rect.get_center()
+		if cur < Global.FLOOR_COUNT:
+			# идём в портал и ждём, пока сектор действительно сменится и построится
+			if Global.floor_num == cur:
+				p.global_position = end_room.rect.get_center()
+			var waited := 0.0
+			while Global.floor_num == cur and waited < 6.0:
+				await _wait(0.25)
+				waited += 0.25
 			await _wait(1.5)
 			_check(Global.floor_num == cur + 1, "переход в сектор %d" % (cur + 1))
-			if Global.floor_num != cur + 1:
-				for n in get_tree().get_nodes_in_group("pickups"):
-					print("  pickup ", n.kind, " ", n.global_position)
-				for n in Global.game.entities.get_children():
-					if n is Pickup:
-						print("  ent pickup ", n.kind, " ", n.global_position, " collected=", n._collected)
-				print("  player ", p.global_position, " dead=", p.dead, " end cleared=", end_room.is_cleared, " in_combat=", end_room.in_combat, " paused=", get_tree().paused)
-			await _wait(0.5)
 			await _shot("06_floor%d" % Global.floor_num)
 
 	await _wait(2.5)

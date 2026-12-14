@@ -24,6 +24,7 @@ var _immune_t := 0.0
 
 func _init_stats() -> void:
 	kind = "boss"
+	display_name = "ЯДРО ВИРУСА  ROT.core"
 	max_hp = 560.0
 	hp = max_hp
 	speed = 70.0

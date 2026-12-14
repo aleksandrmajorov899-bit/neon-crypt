@@ -26,8 +26,10 @@ func _physics_process(delta: float) -> void:
 		if e != null:
 			_cd = 0.6
 			var dir := (e.global_position - global_position).normalized()
-			var b := Bullet.new().setup(global_position, dir * 600.0, 2.0 * player.damage_mult(), Color(0.5, 1.0, 0.8), 3.5, true)
-			Global.game.entities.add_child(b)
+			var fan := [-12.0, 0.0, 12.0] if player.has_syn("swarm") else [0.0]   # синергия «Рой»
+			for a in fan:
+				var b := Bullet.new().setup(global_position, dir.rotated(deg_to_rad(a)) * 600.0, 2.0 * player.damage_mult(), Color(0.5, 1.0, 0.8), 3.5, true)
+				Global.game.entities.add_child(b)
 			Sfx.play("smg", 0.2)
 	queue_redraw()
 
