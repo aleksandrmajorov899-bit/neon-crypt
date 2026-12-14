@@ -51,6 +51,7 @@ func _buttons() -> Dictionary:
 		"fire": [Vector2(s.x - 150, s.y - 150), 82.0],
 		"dash": [Vector2(s.x - 310, s.y - 95), 56.0],
 		"action": [Vector2(s.x - 120, s.y - 320), 52.0],
+		"ult": [Vector2(s.x - 300, s.y - 245), 48.0],
 	}
 
 
@@ -132,8 +133,11 @@ func _on_draw() -> void:
 	_canvas.draw_circle(center + move_vector * JOY_RADIUS, 34.0, Color(cyan, alpha * 0.7))
 
 	# Кнопки
-	var labels := {"fire": "ОГОНЬ", "dash": "РЫВОК", "action": action_text}
-	var colors := {"fire": Color(1.0, 0.35, 0.45), "dash": cyan, "action": Color(1.0, 0.85, 0.3)}
+	var labels := {"fire": "ОГОНЬ", "dash": "РЫВОК", "action": action_text, "ult": "СКАН"}
+	var colors := {"fire": Color(1.0, 0.35, 0.45), "dash": cyan, "action": Color(1.0, 0.85, 0.3), "ult": Color(0.7, 1.0, 1.0)}
+	var ult_k := 0.0
+	if Global.game != null and is_instance_valid(Global.game):
+		ult_k = Global.game.player.ult / 100.0
 	var buttons := _buttons()
 	for b in buttons:
 		var c: Vector2 = buttons[b][0]
@@ -141,6 +145,12 @@ func _on_draw() -> void:
 		var col: Color = colors[b]
 		var pressed := _fingers.values().has(b)
 		_canvas.draw_circle(c, r, Color(col, 0.28 if pressed else 0.12))
-		_canvas.draw_arc(c, r, 0, TAU, 48, Color(col, 0.8), 3.0, true)
+		if b == "ult":
+			# кнопка ульты: кольцо заполняется по мере заряда
+			_canvas.draw_arc(c, r, -PI / 2, -PI / 2 + TAU * ult_k, 48, Color(col, 1.0 if ult_k >= 1.0 else 0.5), 5.0, true)
+			if ult_k < 1.0:
+				col = Color(col, 0.4)
+		else:
+			_canvas.draw_arc(c, r, 0, TAU, 48, Color(col, 0.8), 3.0, true)
 		var fs := 22 if b == "fire" else 17
 		_canvas.draw_string(font, c + Vector2(-r, fs * 0.35), labels[b], HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, fs, Color(1, 1, 1, 0.9))

@@ -10,6 +10,11 @@ var floors: Array[Rect2] = []
 var walls: Array[Rect2] = []
 var palette: Dictionary = {}
 var _decor: Array = []   # [Rect2, тип]
+var _floor_mat: ShaderMaterial
+
+
+func set_pulse_color(c: Color) -> void:
+	_floor_mat.set_shader_parameter("pulse_color", c)
 
 
 func _ready() -> void:
@@ -24,6 +29,7 @@ func _ready() -> void:
 	mat.set_shader_parameter("pulse_color", palette["edge"])
 	floor_node.material = mat
 	add_child(floor_node)
+	_floor_mat = mat
 
 	# Свечение стен — поверх, аддитивно
 	var glow := WallGlow.new()

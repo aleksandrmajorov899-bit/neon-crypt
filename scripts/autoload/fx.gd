@@ -178,6 +178,33 @@ func shake(amount: float) -> void:
 		Global.game.add_shake(amount)
 
 
+## Временный источник света (вспышка взрыва освещает комнату). Не больше 3 одновременно.
+var _lights := 0
+func light(pos: Vector2, color: Color, radius: float, energy := 1.2, duration := 0.35) -> void:
+	var parent := _parent()
+	if parent == null or _lights >= 3:
+		return
+	_lights += 1
+	var l := PointLight2D.new()
+	l.texture = glow_tex
+	l.texture_scale = radius * 2.0 / 128.0
+	l.color = color
+	l.energy = energy
+	l.position = pos
+	parent.add_child(l)
+	var tw := l.create_tween()
+	tw.tween_property(l, "energy", 0.0, duration).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func():
+		_lights -= 1
+		l.queue_free())
+
+
+## Вибрация телефона (на компьютере ничего не делает).
+func vibrate(ms: int) -> void:
+	if OS.has_feature("mobile") and Global.vibration:
+		Input.vibrate_handheld(ms)
+
+
 ## Ударная волна (искажение экрана).
 func shockwave(pos: Vector2, strength := 1.0) -> void:
 	if Global.game != null and is_instance_valid(Global.game):

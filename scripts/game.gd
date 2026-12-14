@@ -18,7 +18,6 @@ var game_over := false
 var _shake := 0.0
 var _flash := 0.0
 var _post: ShaderMaterial
-var _hitstop_until := 0
 var _void_mat: ShaderMaterial
 var _waves: Array = []   # ударные волны: [мировая позиция, время, сила]
 
@@ -37,6 +36,7 @@ func _ready() -> void:
 
 	player = Player.new()
 	player.name = "Player"
+	player.apply_hero(Global.hero, Global.player_state.is_empty())
 	player.load_state(Global.player_state)
 	player.died.connect(_on_player_died)
 	add_child(player)
@@ -47,6 +47,11 @@ func _ready() -> void:
 	camera.position_smoothing_enabled = true
 	camera.position_smoothing_speed = 9.0
 	player.add_child(camera)
+
+	# Общее затемнение мира: всё, что не освещено светом героя и вспышек, темнее
+	var dark := CanvasModulate.new()
+	dark.color = Color(0.62, 0.64, 0.74)
+	add_child(dark)
 
 	# Фон «цифровая бездна» — самый нижний слой
 	var void_layer := CanvasLayer.new()
@@ -61,7 +66,8 @@ func _ready() -> void:
 	void_layer.add_child(void_rect)
 
 	# Неоновое свечение (bloom) — см. bloom.gd
-	add_child(Bloom.new())
+	if Global.high_quality:
+		add_child(Bloom.new())
 
 	# Пост-обработка: CanvasLayer со шейдером поверх мира, но под интерфейсом
 	var post_layer := CanvasLayer.new()
@@ -112,6 +118,7 @@ func _ready() -> void:
 	add_child(hud)
 
 	build_floor()
+	spawn_drones()
 
 
 ## Сгенерировать и построить текущий сектор.
@@ -148,13 +155,42 @@ func next_floor() -> void:
 	Sfx.play("portal")
 	Global.add_score(200)
 	Global.floor_num += 1
+	if Global.floor_num >= 5:
+		Global.unlock("deep")
 	Global.player_state = player.save_state()
 	player.shield = player.max_shield
 	get_tree().paused = true
 	hud.fade(func():
 		build_floor()
 		get_tree().paused = false
+		hud.show_shop()
 	)
+
+
+## Дроны-помощники по числу уровней перка. Они дети Game (а не Entities),
+## поэтому не удаляются при переходе в следующий сектор.
+func spawn_drones() -> void:
+	var have := 0
+	for c in get_children():
+		if c is Drone:
+			have += 1
+	for i in range(have, player.perk("drone")):
+		var d := Drone.new()
+		d.player = player
+		d.index = i
+		d.global_position = player.global_position
+		add_child(d)
+
+
+## После зачистки комнаты — выбор одного из трёх перков.
+func offer_perks() -> void:
+	await get_tree().create_timer(0.7, false).timeout
+	if game_over or player.dead:
+		return
+	var options := Perks.roll(player.perks)
+	if options.is_empty():
+		return
+	hud.show_perks(options, player.apply_perk)
 
 
 func on_victory() -> void:
@@ -162,10 +198,19 @@ func on_victory() -> void:
 		return
 	game_over = true
 	Global.add_score(1000)
+	Global.unlock("boss")
 	var record := Global.finish_run(true)
 	await get_tree().create_timer(1.8).timeout
 	Sfx.play("win")
 	hud.show_end(true, record)
+
+
+## Бесконечный режим: после победы продолжаем спускаться всё глубже.
+func continue_endless() -> void:
+	Global.endless = true
+	game_over = false
+	touch.visible = Global.use_touch()
+	next_floor()
 
 
 func _on_player_died() -> void:
@@ -180,7 +225,18 @@ func _on_player_died() -> void:
 ## Стоп-кадр: замедляем время почти до нуля на долю секунды.
 func hitstop(duration: float) -> void:
 	Engine.time_scale = 0.05
-	_hitstop_until = maxi(_hitstop_until, Time.get_ticks_msec() + int(duration * 1000.0))
+	Global.hitstop_until = maxi(Global.hitstop_until, Time.get_ticks_msec() + int(duration * 1000.0))
+
+
+## Режим тревоги (вторая фаза босса): пол и фон краснеют, музыка ускоряется.
+func set_alarm(on: bool) -> void:
+	var pal := LevelBuilder.palette(Global.floor_num)
+	var col: Color = Color(1.0, 0.2, 0.25) if on else pal["edge"]
+	_void_mat.set_shader_parameter("tint", col)
+	for view in level_root.get_children():
+		if view is LevelView:
+			view.set_pulse_color(col)
+	Sfx.music.pitch_scale = 1.12 if on else 1.0
 
 
 ## Ударная волна — искажение экрана кольцом из точки мира.
@@ -207,10 +263,6 @@ func _process(delta: float) -> void:
 	if not game_over:
 		Global.run_time += delta
 	# Тряска камеры: случайное смещение, которое быстро затухает
-	# Окончание стоп-кадра (по реальному времени, т.к. delta сейчас замедлена)
-	if _hitstop_until > 0 and Time.get_ticks_msec() >= _hitstop_until:
-		_hitstop_until = 0
-		Engine.time_scale = 1.0
 	var real_delta := delta / maxf(Engine.time_scale, 0.01)
 	_shake = move_toward(_shake, 0.0, real_delta * 40.0)
 	camera.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake

@@ -24,6 +24,7 @@ var _doors: Array[StaticBody2D] = []
 var _door_rects: Array[Rect2] = []
 var _waves: Array = []
 var _alive := 0
+var _dmg_at_start := 0
 var _t := 0.0
 
 
@@ -61,6 +62,8 @@ func _ready() -> void:
 		is_cleared = true
 	if type == "treasure":
 		call_deferred("_spawn_treasure")
+	if type == "combat":
+		call_deferred("_spawn_props")
 
 
 # ---------- Геометрия ----------
@@ -127,7 +130,8 @@ func _start_combat() -> void:
 	Sfx.play("door")
 	_waves = _make_waves()
 	var hud: HUD = Global.game.hud
-	if type == "end" and Global.floor_num == Global.FLOOR_COUNT:
+	_dmg_at_start = int(Global.stats.get("damage_taken", 0))
+	if type == "end" and Global.is_boss_floor():
 		hud.cinematic("ROT.core", "ЯДРО ВИРУСА · ФИНАЛЬНАЯ УГРОЗА", Color(1.0, 0.3, 0.7), 2.2, 0.85)
 		Sfx.play("boss")
 	elif type == "end":
@@ -148,7 +152,7 @@ func _set_doors(closed: bool) -> void:
 ## Состав волн зависит от сектора.
 func _make_waves() -> Array:
 	var f := Global.floor_num
-	if type == "end" and f == Global.FLOOR_COUNT:
+	if type == "end" and Global.is_boss_floor():
 		return [["boss"]]
 	if type == "end":
 		return [_random_wave(4 + f, ["worm"]), _random_wave(5 + f, ["worm", "trojan"])]
@@ -162,7 +166,9 @@ func _make_waves() -> Array:
 func _random_wave(n: int, extra: Array = []) -> Array:
 	var pool := ["bug", "bug", "trojan", "glitch"]
 	if Global.floor_num >= 2:
-		pool.append_array(["worm", "trojan", "glitch"])
+		pool.append_array(["worm", "trojan", "glitch", "phantom"])
+	if Global.floor_num >= 3:
+		pool.append_array(["encryptor", "phantom"])
 	var wave: Array = extra.duplicate()
 	while wave.size() < n:
 		wave.append(pool.pick_random())
@@ -199,6 +205,9 @@ func _spawn_enemy(k: String, pos: Vector2) -> void:
 	else:
 		e = Enemy.new()
 		e.kind = k
+		# Элитные враги: шанс растёт с сектором
+		if k != "shard" and randf() < 0.08 + 0.08 * Global.floor_num:
+			e.elite = true
 	e.room = self
 	e.position = pos
 	e.died.connect(_on_enemy_died)
@@ -237,8 +246,11 @@ func _clear() -> void:
 	_set_doors(false)
 	Global.add_score(50)
 	cleared.emit(self)
+	if int(Global.stats.get("damage_taken", 0)) == _dmg_at_start:
+		Global.unlock("clean_room")
+		Global.stats["rooms_clean"] = int(Global.stats.get("rooms_clean", 0)) + 1
 	if type == "end":
-		if Global.floor_num >= Global.FLOOR_COUNT:
+		if Global.is_boss_floor() and not Global.endless:
 			Global.game.on_victory()
 		else:
 			Sfx.play("clear")
@@ -247,6 +259,7 @@ func _clear() -> void:
 			_spawn_pickup("health", rect.get_center() + Vector2(-80, 60), 2)
 			for i in 4:
 				_spawn_pickup("energy", rect.get_center() + Vector2(80 + i * 20, 60), 15)
+			Global.game.offer_perks()
 		return
 	Sfx.play("clear")
 	Global.game.hud.show_message("Блок очищен", palette["edge"], 1.2)
@@ -260,6 +273,34 @@ func _clear() -> void:
 	elif r < 0.8:
 		for i in 3:
 			_spawn_pickup("energy", c + Vector2(i * 24 - 24, 0), 15)
+	Global.game.offer_perks()
+
+
+## Бочки-«битые файлы» и лазерные ловушки в боевых комнатах.
+func _spawn_props() -> void:
+	var c := rect.get_center()
+	for i in randi_range(1, 3):
+		var pos := c
+		for attempt in 20:
+			pos = Vector2(randf_range(rect.position.x + 70, rect.end.x - 70), randf_range(rect.position.y + 70, rect.end.y - 70))
+			# не ставим на линии дверей и в центр
+			if absf(pos.x - c.x) > 90 and absf(pos.y - c.y) > 90:
+				break
+		var b := Barrel.new()
+		b.position = pos
+		Global.game.entities.add_child(b)
+	if Global.floor_num >= 2 and randf() < 0.45:
+		var trap := LaserTrap.new()
+		trap.room = self
+		if randf() < 0.5:
+			var y: float = c.y + [-1.0, 1.0].pick_random() * rect.size.y * 0.25
+			trap.from = Vector2(rect.position.x + 10, y)
+			trap.to = Vector2(rect.end.x - 10, y)
+		else:
+			var x: float = c.x + [-1.0, 1.0].pick_random() * rect.size.x * 0.25
+			trap.from = Vector2(x, rect.position.y + 10)
+			trap.to = Vector2(x, rect.end.y - 10)
+		Global.game.entities.add_child(trap)
 
 
 func _spawn_treasure() -> void:
@@ -294,6 +335,24 @@ func _physics_process(_delta: float) -> void:
 			_on_body_entered(p)
 
 
+# ---------- Обучение: подсказки на полу стартовой комнаты ----------
+func _draw_tutorial() -> void:
+	var touch := Global.use_touch()
+	var tips := [
+		["ДВИЖЕНИЕ", "джойстик слева" if touch else "WASD"],
+		["ОГОНЬ", "кнопка ОГОНЬ, автоприцел" if touch else "ЛКМ, прицел мышью"],
+		["РЫВОК", "кнопка РЫВОК: неуязвимость" if touch else "ПКМ / Пробел: неуязвимость"],
+		["СКАНЕР", "копи заряд убийствами" if touch else "R, копи заряд убийствами"],
+	]
+	var c := rect.get_center()
+	var col: Color = palette["edge"]
+	for i in tips.size():
+		var pos := c + Vector2(-250 + (i % 2) * 300, -120 + (i / 2) * 200)
+		draw_string(FX.font, pos, tips[i][0], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(col, 0.55))
+		draw_string(FX.font, pos + Vector2(0, 24), tips[i][1], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.35))
+	draw_string(FX.font, c + Vector2(-300, 175), "иди в любую дверь — зачисти сектор и найди стража", HORIZONTAL_ALIGNMENT_CENTER, 600, 15, Color(1, 1, 1, 0.3))
+
+
 # ---------- Отрисовка дверей ----------
 func _process(delta: float) -> void:
 	if in_combat:
@@ -302,6 +361,8 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
+	if type == "start" and Global.floor_num == 1:
+		_draw_tutorial()
 	if not in_combat:
 		return
 	var col := Color(1.0, 0.25, 0.3)

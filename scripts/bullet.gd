@@ -11,7 +11,12 @@ var radius := 5.0
 var from_player := true
 var explode_radius := 0.0  # > 0 — это ракета, взрывается по площади
 var life := 1.6
+var bounces := 0      # перк «Рикошет»: сколько раз отскочить от стены
+var pierce := 0       # перк «Сквозное сканирование»: сколько врагов пробить
+var split := 0        # «Рекурсия»: на сколько пуль делится при попадании во врага
+var homing := false   # «Брутфорс»: самонаведение на ближайшего врага
 var _dead := false
+var _hit: Array = []
 
 
 ## Настроить пулю перед добавлением в сцену. Возвращает себя, чтобы удобно писать цепочкой.
@@ -45,6 +50,32 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	# Самонаведение: плавно поворачиваем скорость к ближайшему врагу
+	if homing:
+		var best: Node2D = null
+		var best_d := 420.0
+		for e in get_tree().get_nodes_in_group("enemies"):
+			var d: float = global_position.distance_to(e.global_position)
+			if d < best_d:
+				best_d = d
+				best = e
+		if best != null:
+			var want := velocity.angle_to(best.global_position - global_position)
+			velocity = velocity.rotated(clampf(want, -5.0 * delta, 5.0 * delta))
+	# Рикошет: заранее проверяем лучом, не врежемся ли в стену, и отражаем скорость
+	if bounces > 0:
+		var step := velocity * delta
+		var q := PhysicsRayQueryParameters2D.create(global_position, global_position + step + step.normalized() * radius, 1)
+		var hit := get_world_2d().direct_space_state.intersect_ray(q)
+		if not hit.is_empty():
+			var n: Vector2 = hit["normal"]
+			velocity = velocity.bounce(n)
+			global_position = hit["position"] + n * (radius + 1.0)
+			bounces -= 1
+			life = maxf(life, 0.8)
+			FX.burst(global_position, color, 5, 120.0, 0.2, 2.0)
+			queue_redraw()
+			return
 	position += velocity * delta
 	rotation = velocity.angle()
 	life -= delta
@@ -55,16 +86,35 @@ func _physics_process(delta: float) -> void:
 
 
 func _on_body_entered(body: Node) -> void:
-	if _dead:
+	if _dead or _hit.has(body):
+		return
+	# Пробивание: урон врагу, но пуля летит дальше
+	if pierce > 0 and body is Enemy:
+		_hit.append(body)
+		pierce -= 1
+		body.take_damage(damage, velocity.normalized())
+		FX.burst(global_position, color, 5, 140.0, 0.2, 2.5)
 		return
 	_dead = true
 	if explode_radius > 0.0:
 		_explode()
 	elif body.has_method("take_damage"):
 		body.take_damage(damage, velocity.normalized())
+		if split > 0 and body is Enemy:
+			_split()
 	FX.burst(global_position, color, 7, 160.0, 0.25, 2.5)
 	FX.flash(global_position, color, radius * 5.0, 0.12)
 	queue_free()
+
+
+## «Рекурсия»: пуля делится на несколько маленьких веером.
+func _split() -> void:
+	var base := velocity.normalized()
+	for i in split:
+		var dir := base.rotated(deg_to_rad(lerpf(-40.0, 40.0, float(i) / maxf(1.0, split - 1))))
+		var b := Bullet.new().setup(global_position + dir * 14.0, dir * velocity.length() * 0.9, damage * 0.5, color, radius * 0.6, true)
+		b.life = 0.6
+		Global.game.entities.call_deferred("add_child", b)
 
 
 ## Взрыв ракеты: урон всем врагам в радиусе.
@@ -75,6 +125,8 @@ func _explode() -> void:
 			e.take_damage(damage, (e.global_position - global_position).normalized())
 	FX.ring(global_position, explode_radius, color)
 	FX.shockwave(global_position, 1.2)
+	FX.light(global_position, color, explode_radius * 4.0, 1.6, 0.4)
+	FX.vibrate(40)
 	FX.scorch(global_position, color, explode_radius * 0.5)
 	FX.flash(global_position, color, explode_radius * 2.0, 0.3)
 	FX.burst(global_position, color, 24, 320.0, 0.5, 4.0)

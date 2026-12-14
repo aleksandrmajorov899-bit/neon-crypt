@@ -6,8 +6,8 @@ extends Enemy
 ##   0 — спираль пуль, 1 — прицельный залп, 2 — призыв помощников, 3 — таран.
 ## При HP < 50% босс входит в «ярость»: стреляет чаще и больше.
 
-const PATTERN_TIME := [4.0, 3.5, 1.6, 2.4]
-const PATTERN_NAMES := ["СПИРАЛЬ", "ЗАЛП", "РЕПЛИКАЦИЯ", "ТАРАН"]
+const PATTERN_TIME := [4.0, 3.5, 1.6, 2.4, 3.6]
+const PATTERN_NAMES := ["СПИРАЛЬ", "ЗАЛП", "РЕПЛИКАЦИЯ", "ТАРАН", "ЛАБИРИНТ"]
 
 var _pattern := 0
 var _pattern_t := 2.0
@@ -18,6 +18,8 @@ var _charge_state := 0   # 0 — замах, 1 — рывок, 2 — отдых
 var _charge_t := 0.0
 var _charge_dir := Vector2.ZERO
 var _enraged := false
+var _phase2 := false     # вторая фаза: «Раскол ядра» (HP < 30%)
+var _immune_t := 0.0
 
 
 func _init_stats() -> void:
@@ -41,6 +43,13 @@ func _ai(delta: float, player: Player) -> Vector2:
 		FX.popup(global_position + Vector2(0, -70), "ЯРОСТЬ!", color, 28)
 		Sfx.play("boss")
 		FX.shake(10.0)
+
+	if not _phase2 and hp < max_hp * 0.3:
+		_start_phase2()
+	if _immune_t > 0.0:
+		_immune_t -= delta
+		_flash = 0.5 + 0.5 * sin(_t * 25.0)
+		return (room.rect.get_center() - global_position) * 2.0
 
 	_pattern_t -= delta
 	_fire_t -= delta
@@ -99,13 +108,50 @@ func _ai(delta: float, player: Player) -> Vector2:
 				2:
 					v = Vector2.ZERO
 
+		4:  # Лабиринт: расширяющиеся кольца пуль с проходом в случайном месте
+			if _fire_t <= 0.0:
+				_fire_t = 0.9
+				var gap := randf() * TAU
+				var n := 30
+				for i in n:
+					var a := i * TAU / n
+					if absf(angle_difference(a, gap)) > 0.45:
+						_shoot(Vector2.from_angle(a), 150.0, Color(1.0, 0.3, 0.35))
+				Sfx.play("enemy_shoot")
+			v = (room.rect.get_center() - global_position) * 1.2
+
 	if _pattern_t <= 0.0:
 		_next_pattern()
 	return v
 
 
+## Вторая фаза: босс на время неуязвим, раскалывается на 3 осколка, арена краснеет.
+func _start_phase2() -> void:
+	_phase2 = true
+	_immune_t = 2.6
+	_pattern = 4
+	_pattern_t = PATTERN_TIME[4] + 2.6
+	Global.game.hud.cinematic("РАСКОЛ ЯДРА", "ФАЗА 2 · уничтожь осколки", Color(1.0, 0.25, 0.3), 1.6)
+	Global.game.set_alarm(true)
+	FX.shockwave(global_position, 2.0)
+	FX.ring(global_position, 260.0, Color(1.0, 0.25, 0.3), 0.7)
+	FX.light(global_position, Color(1.0, 0.2, 0.3), 700.0, 2.0, 0.8)
+	FX.shake(14.0)
+	FX.vibrate(250)
+	Sfx.play("boss")
+	for i in 3:
+		room.summon("shard", global_position + Vector2.from_angle(i * TAU / 3.0) * 170.0)
+
+
+func take_damage(amount: float, dir := Vector2.ZERO) -> void:
+	if _immune_t > 0.0:
+		return
+	super.take_damage(amount, dir)
+
+
 func _next_pattern() -> void:
-	_pattern = (_pattern + 1) % PATTERN_TIME.size()
+	var count := PATTERN_TIME.size() if _phase2 else PATTERN_TIME.size() - 1
+	_pattern = (_pattern + 1) % count
 	_pattern_t = PATTERN_TIME[_pattern]
 	_fire_t = 0.3
 	_summoned = false
@@ -119,6 +165,9 @@ func _drop() -> void:
 	FX.burst(global_position, color, 60, 520.0, 1.0, 5.0)
 	FX.shake(22.0)
 	FX.flash(global_position, Color.WHITE, 400.0, 0.8)
+	FX.light(global_position, Color.WHITE, 900.0, 2.5, 1.2)
+	FX.vibrate(400)
+	Global.game.set_alarm(false)
 	FX.shockwave(global_position, 2.5)
 	FX.scorch(global_position, color, 110.0)
 	FX.hitstop(0.35)

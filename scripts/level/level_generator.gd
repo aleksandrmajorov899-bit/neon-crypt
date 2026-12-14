@@ -13,7 +13,7 @@ const DIRS: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.UP, Vecto
 
 
 static func generate(floor_num: int) -> Dictionary:
-	var target := 6 + floor_num   # 7, 8, 9 комнат
+	var target := mini(6 + floor_num, 10)   # 7, 8, 9 комнат (в бесконечном режиме до 10)
 	var cells := {Vector2i.ZERO: true}
 	var order: Array[Vector2i] = [Vector2i.ZERO]
 	var links: Array = []

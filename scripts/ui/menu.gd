@@ -57,6 +57,12 @@ func _ready() -> void:
 	var help := UiKit.button("Как играть")
 	help.pressed.connect(_show_help)
 	_add_centered(help)
+	var ach := UiKit.button("Достижения")
+	ach.pressed.connect(_show_achievements)
+	_add_centered(ach)
+	var settings := UiKit.button("Настройки")
+	settings.pressed.connect(_show_settings)
+	_add_centered(settings)
 	if not OS.has_feature("web"):
 		var quit := UiKit.button("Выход")
 		quit.pressed.connect(func(): get_tree().quit())
@@ -65,7 +71,7 @@ func _ready() -> void:
 	var rec := "Рекорд: %d    Лучший сектор: %d/%d    Побед: %d" % [Global.best_score, Global.best_floor, Global.FLOOR_COUNT, Global.wins]
 	_main_box.add_child(UiKit.label(rec, 20, Color(1, 1, 1, 0.6)))
 
-	var ver := UiKit.label("v1.1 · Godot 4", 14, Color(1, 1, 1, 0.35))
+	var ver := UiKit.label("v1.2 · Godot 4", 14, Color(1, 1, 1, 0.35))
 	ver.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	ver.offset_left = -200
 	ver.offset_top = -30
@@ -84,8 +90,140 @@ func _add_centered(c: Control) -> void:
 
 
 func _on_play() -> void:
-	Global.new_run()
-	get_tree().change_scene_to_file("res://scenes/game.tscn")
+	_show_heroes()
+
+
+## Выбор героя: три карточки с характеристиками.
+func _show_heroes() -> void:
+	_main_box.visible = false
+	var bg := _panel_bg()
+	var box: VBoxContainer = bg.get_meta("box")
+	box.add_child(UiKit.label("ВЫБЕРИ АНТИВИРУС", 46, UiKit.CYAN, 10))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 22)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(row)
+	for id in Global.HEROES:
+		var h: Dictionary = Global.HEROES[id]
+		var w: Dictionary = Weapons.DATA[h["weapon"]]
+		var b := UiKit.button("%s\n\n%s\n\nHP %d · Щит %d · Энергия %d\nОружие: %s" % [h["name"], h["desc"], h["hp"], h["shield"], h["energy"], w["name"]], 19)
+		b.custom_minimum_size = Vector2(330, 270)
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var st: StyleBoxFlat = b.get_theme_stylebox("normal").duplicate()
+		st.border_color = h["color"]
+		st.shadow_color = Color(h["color"], 0.3)
+		st.set_border_width_all(3)
+		b.add_theme_stylebox_override("normal", st)
+		b.add_theme_color_override("font_color", Color(h["color"]).lightened(0.35))
+		b.pressed.connect(func():
+			Global.hero = id
+			Global.new_run()
+			get_tree().change_scene_to_file("res://scenes/intro.tscn"))
+		row.add_child(b)
+	_add_back(box, bg)
+
+
+## Список достижений: открытые подсвечены.
+func _show_achievements() -> void:
+	_main_box.visible = false
+	var bg := _panel_bg()
+	var box: VBoxContainer = bg.get_meta("box")
+	box.add_child(UiKit.label("ДОСТИЖЕНИЯ  %d/%d" % [Global.achievements.size(), Global.ACHIEVEMENTS.size()], 40, Color(1.0, 0.85, 0.3), 10))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 40)
+	grid.add_theme_constant_override("v_separation", 8)
+	box.add_child(grid)
+	for id in Global.ACHIEVEMENTS:
+		var a: Array = Global.ACHIEVEMENTS[id]
+		var got: bool = Global.achievements.has(id)
+		var l := UiKit.label(("[+] " if got else "[ ] ") + a[0] + " — " + a[1], 18, Color(1.0, 0.85, 0.3) if got else Color(1, 1, 1, 0.4))
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		grid.add_child(l)
+	_add_back(box, bg)
+
+
+func _panel_bg() -> ColorRect:
+	var bg := ColorRect.new()
+	bg.color = Color(0, 0, 0.03, 0.8)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.add_child(center)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 20)
+	center.add_child(box)
+	bg.set_meta("box", box)
+	return bg
+
+
+func _add_back(box: VBoxContainer, bg: Control) -> void:
+	var back := UiKit.button("Назад")
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	back.pressed.connect(func():
+		bg.queue_free()
+		_main_box.visible = true)
+	box.add_child(back)
+
+
+## Экран настроек: громкость, вибрация, качество графики. Сохраняется в файл.
+func _show_settings() -> void:
+	_main_box.visible = false
+	var bg := ColorRect.new()
+	bg.color = Color(0, 0, 0.03, 0.8)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.add_child(center)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 18)
+	center.add_child(box)
+	box.add_child(UiKit.label("НАСТРОЙКИ", 44, UiKit.CYAN, 10))
+	box.add_child(_slider_row("Музыка", Global.music_volume, func(v):
+		Global.music_volume = v
+		Global.apply_audio()))
+	box.add_child(_slider_row("Звуки", Global.sfx_volume, func(v):
+		Global.sfx_volume = v
+		Global.apply_audio()
+		Sfx.play("ui")))
+	box.add_child(_toggle_row("Вибрация", Global.vibration, func(on): Global.vibration = on))
+	box.add_child(_toggle_row("Высокое качество (свечение, тени)", Global.high_quality, func(on): Global.high_quality = on))
+	var back := UiKit.button("Назад")
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	back.pressed.connect(func():
+		Global.save_game()
+		bg.queue_free()
+		_main_box.visible = true)
+	box.add_child(back)
+
+
+func _slider_row(title: String, value: float, on_change: Callable) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 20)
+	var l := UiKit.label(title, 24, Color(0.85, 0.95, 1.0))
+	l.custom_minimum_size = Vector2(200, 0)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	row.add_child(l)
+	var sl := HSlider.new()
+	sl.min_value = 0.0
+	sl.max_value = 1.0
+	sl.step = 0.05
+	sl.value = value
+	sl.custom_minimum_size = Vector2(420, 40)
+	sl.value_changed.connect(on_change)
+	row.add_child(sl)
+	return row
+
+
+func _toggle_row(title: String, value: bool, on_change: Callable) -> Control:
+	var cb := CheckButton.new()
+	cb.text = title
+	cb.button_pressed = value
+	cb.add_theme_font_size_override("font_size", 24)
+	cb.toggled.connect(on_change)
+	return cb
 
 
 func _show_help() -> void:

@@ -10,6 +10,7 @@ var boss: Enemy = null
 
 var _stats: StatsPanel
 var _minimap: Minimap
+var _combo: Control
 var _boss_bar: BossBar
 var _floor_label: Label
 var _score_label: Label
@@ -58,6 +59,16 @@ func _ready() -> void:
 	_boss_bar.offset_bottom = 110
 	_boss_bar.visible = false
 	add_child(_boss_bar)
+
+	_combo = ComboView.new()
+	_combo.anchor_left = 1.0
+	_combo.anchor_right = 1.0
+	_combo.offset_left = -260
+	_combo.offset_right = -20
+	_combo.offset_top = 232
+	_combo.offset_bottom = 300
+	_combo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_combo)
 
 	_minimap = Minimap.new()
 	_minimap.game = game
@@ -139,10 +150,14 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	_floor_label.text = "СЕКТОР %d/%d · %s" % [Global.floor_num, Global.FLOOR_COUNT, Global.floor_name()]
-	_score_label.text = "Очки: %d" % Global.score
+	if Global.endless:
+		_floor_label.text = "СЕКТОР %d · %s · БЕСКОНЕЧНЫЙ РЕЖИМ" % [Global.floor_num, Global.floor_name()]
+	else:
+		_floor_label.text = "СЕКТОР %d/%d · %s" % [Global.floor_num, Global.FLOOR_COUNT, Global.floor_name()]
+	_score_label.text = "Очки: %d   ·   Данные: %d" % [Global.score, Global.data]
 	_stats.queue_redraw()
 	_minimap.queue_redraw()
+	_combo.queue_redraw()
 	if boss != null and is_instance_valid(boss) and not boss.dead:
 		_boss_bar.visible = true
 		_boss_bar.value = boss.hp / boss.max_hp
@@ -238,19 +253,182 @@ func _resume() -> void:
 
 func show_end(won: bool, record: bool) -> void:
 	game.touch.visible = false
-	var title := "СИСТЕМА ОЧИЩЕНА" if won else "NEON-1 УДАЛЁН"
+	var title := "СИСТЕМА ОЧИЩЕНА" if won else ("%s УДАЛЁН" % Global.HEROES[Global.hero]["name"])
 	var col := Color(0.4, 1.0, 0.7) if won else Color(1.0, 0.3, 0.4)
-	var story := "ROT.exe удалён. NEON-1 переходит в режим ожидания…" if won \
-		else "Целостность NEON-1: 0%. Заражение продолжается…"
+	var hero_name: String = Global.HEROES[Global.hero]["name"]
+	var story := ("ROT.exe удалён. %s переходит в режим ожидания…" % hero_name) if won \
+		else ("Целостность %s: 0%%. Заражение продолжается…" % hero_name)
 	var lines := [
 		story,
 		"",
 		"Очки: %d%s" % [Global.score, "   — НОВЫЙ РЕКОРД!" if record else ""],
 		"Рекорд: %d" % Global.best_score,
 		"Сектор: %d/%d   Уничтожено вирусов: %d" % [Global.floor_num, Global.FLOOR_COUNT, Global.kills],
-		"Время: %d:%02d" % [int(Global.run_time) / 60, int(Global.run_time) % 60],
+		"Время: %d:%02d   Макс. комбо: %d   Перков: %d" % [int(Global.run_time) / 60, int(Global.run_time) % 60,
+			int(Global.stats.get("max_combo", 0)), int(Global.stats.get("perks", 0))],
+		"Получено урона: %d   Комнат без урона: %d" % [int(Global.stats.get("damage_taken", 0)), int(Global.stats.get("rooms_clean", 0))],
+		_kills_line(),
 	]
-	_make_overlay("end", title, col, lines, [["Ещё раз", _restart], ["В меню", _to_menu]])
+	var buttons := [["Ещё раз", _restart], ["В меню", _to_menu]]
+	if won and not Global.endless:
+		buttons.push_front(["Бесконечный режим", func():
+			_close_overlay()
+			game.continue_endless()])
+	_make_overlay("end", title, col, lines, buttons)
+
+
+## Строка «кого больше всего уничтожил».
+func _kills_line() -> String:
+	var names := {"bug": "Багов", "trojan": "Троянов", "worm": "Червей", "glitch": "Глитчей",
+		"phantom": "Фантомов", "encryptor": "Шифровальщиков", "shard": "Осколков", "boss": "Ядер"}
+	var by: Dictionary = Global.stats.get("kills_by", {})
+	var parts: Array = []
+	for k in by:
+		parts.append("%s: %d" % [names.get(k, k), by[k]])
+	return "  ·  ".join(parts)
+
+
+## Выбор перка: три карточки, игра на паузе.
+func show_perks(options: Array, on_pick: Callable) -> void:
+	if Global.autotest:
+		on_pick.call(options[0])
+		return
+	if _overlay != null:
+		return
+	get_tree().paused = true
+	game.touch.reset()
+	_overlay_kind = "perks"
+	var bg := ColorRect.new()
+	bg.color = Color(0.0, 0.0, 0.03, 0.82)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	_overlay = bg
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.add_child(center)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 22)
+	center.add_child(box)
+	box.add_child(UiKit.label("ВЫБЕРИ ОБНОВЛЕНИЕ", 46, UiKit.CYAN, 12))
+	box.add_child(UiKit.label("антивирус адаптируется к угрозе", 20, Color(1, 1, 1, 0.6)))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 24)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(row)
+	var first: Button = null
+	for id in options:
+		var d: Dictionary = Perks.DATA[id]
+		var col: Color = d["color"]
+		var lvl := game.player.perk(id)
+		var b := UiKit.button("%s\n\n%s%s" % [d["name"], d["desc"], ("\n\nуровень %d → %d" % [lvl, lvl + 1]) if lvl > 0 else ""], 22)
+		b.custom_minimum_size = Vector2(320, 230)
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var st: StyleBoxFlat = b.get_theme_stylebox("normal").duplicate()
+		st.border_color = col
+		st.shadow_color = Color(col, 0.3)
+		st.set_border_width_all(3)
+		b.add_theme_stylebox_override("normal", st)
+		b.add_theme_color_override("font_color", col.lightened(0.4))
+		b.pressed.connect(func():
+			_close_overlay()
+			get_tree().paused = false
+			on_pick.call(id))
+		row.add_child(b)
+		# Карточки «въезжают» по очереди
+		b.modulate.a = 0.0
+		var tw := b.create_tween()
+		tw.tween_interval(0.08 * row.get_child_count())
+		tw.tween_property(b, "modulate:a", 1.0, 0.25)
+		if first == null:
+			first = b
+	if first != null and not Global.use_touch():
+		first.grab_focus()
+
+
+## Магазин «Терминал обновлений» в начале нового сектора: покупки за «данные».
+const SHOP := [
+	["heal", "Патч целостности", "полностью восстановить HP", 10],
+	["maxhp", "Расширение памяти", "+2 к макс. целостности", 18],
+	["energy", "Аккумулятор", "+60 к макс. энергии и заряд", 12],
+	["weapon", "Новая программа", "случайное оружие рядом", 15],
+	["ult", "Модуль сканера", "полный заряд ультимейта", 14],
+]
+
+
+func show_shop() -> void:
+	if Global.autotest or _overlay != null:
+		return
+	get_tree().paused = true
+	game.touch.reset()
+	_overlay_kind = "shop"
+	var bg := ColorRect.new()
+	bg.color = Color(0.0, 0.0, 0.03, 0.86)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	_overlay = bg
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.add_child(center)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	center.add_child(box)
+	box.add_child(UiKit.label("ТЕРМИНАЛ ОБНОВЛЕНИЙ", 44, Color(1.0, 0.85, 0.3), 10))
+	var money := UiKit.label("", 24, Color(1, 1, 1, 0.85))
+	box.add_child(money)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 16)
+	box.add_child(grid)
+	var buttons: Array = []
+	var refresh := func():
+		money.text = "Данные: %d" % Global.data
+		for b in buttons:
+			if not b.disabled:
+				b.disabled = Global.data < int(b.get_meta("price"))
+	for item in SHOP:
+		var b := UiKit.button("%s\n%s\n[ %d ]" % [item[1], item[2], item[3]], 19)
+		b.custom_minimum_size = Vector2(300, 120)
+		b.set_meta("price", item[3])
+		b.pressed.connect(func():
+			if Global.data < int(item[3]):
+				return
+			Global.data -= int(item[3])
+			_buy(item[0])
+			b.disabled = true
+			b.text = "%s\nКУПЛЕНО" % item[1]
+			refresh.call())
+		grid.add_child(b)
+		buttons.append(b)
+	var go := UiKit.button("Продолжить")
+	go.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	go.pressed.connect(func():
+		_close_overlay()
+		get_tree().paused = false)
+	box.add_child(go)
+	refresh.call()
+
+
+func _buy(id: String) -> void:
+	var p := player
+	match id:
+		"heal":
+			p.hp = p.max_hp
+		"maxhp":
+			p.max_hp += 2
+			p.hp += 2
+		"energy":
+			p.max_energy += 60
+			p.energy = p.max_energy
+		"weapon":
+			var pk := Pickup.new()
+			pk.kind = "weapon"
+			pk.weapon_id = Weapons.random_id(p.weapons)
+			pk.position = p.global_position + Vector2(0, -70)
+			game.entities.add_child(pk)
+		"ult":
+			p.ult = 100.0
+	Sfx.play("pickup")
 
 
 func _restart() -> void:
@@ -321,9 +499,9 @@ class StatsPanel extends Control:
 		if player == null:
 			return
 		# Подложка-панель со скосом
-		var bg := PackedVector2Array([Vector2(-12, -8), Vector2(330, -8), Vector2(306, 148), Vector2(-12, 148)])
+		var bg := PackedVector2Array([Vector2(-12, -8), Vector2(330, -8), Vector2(306, 166), Vector2(-12, 166)])
 		draw_colored_polygon(bg, Color(0.0, 0.02, 0.05, 0.55))
-		draw_polyline(PackedVector2Array([Vector2(330, -8), Vector2(306, 148), Vector2(-12, 148)]), Color(0.3, 0.9, 1.0, 0.35), 1.5)
+		draw_polyline(PackedVector2Array([Vector2(330, -8), Vector2(306, 166), Vector2(-12, 166)]), Color(0.3, 0.9, 1.0, 0.35), 1.5)
 		var low := player.hp <= 2 and int(_t * 4.0) % 2 == 0
 		_bar(0.0, "heart", player.hp, player.max_hp, Color(1.0, 0.25, 0.4) if not low else Color.WHITE, true, _shown_hp)
 		_bar(28.0, "shield", player.shield, player.max_shield, Color(0.55, 0.8, 1.0), true, -1.0)
@@ -342,6 +520,15 @@ class StatsPanel extends Control:
 			draw_string(FX.font, Vector2(x + 8, 128), ("%d энергии" % cost) if cost > 0 else "бесконечно", HORIZONTAL_ALIGNMENT_LEFT, 136, 12, Color(col, 0.75))
 			if active:
 				draw_rect(Rect2(x, 90, 4, 44), col)
+		# Заряд ультимейта «Сканер»
+		var uk := player.ult / 100.0
+		var ucol := Color(0.6, 1.0, 1.0) if uk < 1.0 else Color.WHITE.lerp(Color(0.6, 1.0, 1.0), 0.5 + 0.5 * sin(_t * 8.0))
+		draw_string(FX.font, Vector2(0, 156), "СКАНЕР", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ucol)
+		draw_rect(Rect2(64, 146, 180, 10), Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(64, 146, 180 * uk, 10), ucol)
+		draw_rect(Rect2(64, 146, 180, 10), Color(ucol, 0.7), false, 1.0)
+		if uk >= 1.0:
+			draw_string(FX.font, Vector2(252, 156), "R" if not Global.use_touch() else "ГОТОВ", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ucol)
 
 	func _bar(y: float, icon: String, v: int, mx: int, col: Color, segmented: bool, ghost: float) -> void:
 		_icon(Vector2(12, y + 10), icon, col)
@@ -382,6 +569,20 @@ class StatsPanel extends Control:
 				draw_colored_polygon(PackedVector2Array([c + Vector2(-8, -8), c + Vector2(8, -8), c + Vector2(8, 1), c + Vector2(0, 9), c + Vector2(-8, 1)]), col)
 			"bolt":
 				draw_colored_polygon(PackedVector2Array([c + Vector2(2, -10), c + Vector2(-6, 2), c + Vector2(0, 2), c + Vector2(-2, 10), c + Vector2(6, -2), c + Vector2(0, -2)]), col)
+
+
+## Счётчик серии убийств (комбо) с полоской оставшегося времени.
+class ComboView extends Control:
+	func _draw() -> void:
+		if Global.combo < 3:
+			return
+		var mult := Global.combo_mult()
+		var col: Color = [Color.WHITE, Color(0.3, 1.0, 0.6), Color(1.0, 0.85, 0.3), Color(1.0, 0.5, 0.2), Color(1.0, 0.25, 0.45)][mult - 1]
+		var pulse := 1.0 + 0.08 * sin(Time.get_ticks_msec() * 0.02)
+		draw_string(FX.font, Vector2(0, 34), "x%d" % mult, HORIZONTAL_ALIGNMENT_RIGHT, size.x, int(40 * pulse), col)
+		draw_string(FX.font, Vector2(0, 54), "КОМБО %d" % Global.combo, HORIZONTAL_ALIGNMENT_RIGHT, size.x, 16, Color(col, 0.85))
+		var k := clampf(Global.combo_t / Global.COMBO_TIME, 0.0, 1.0)
+		draw_rect(Rect2(size.x - 140, 62, 140 * k, 4), col)
 
 
 ## Мини-карта: показывает посещённые комнаты и соседние с ними.

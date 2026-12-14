@@ -28,6 +28,16 @@ const DATA := {
 		"name": "Дефрагментатор", "kind": "melee", "cost": 0, "cooldown": 0.36,
 		"damage": 7.0, "range": 78.0, "color": Color(0.5, 1.0, 0.5), "sfx": "blade", "shake": 1.5, "length": 22.0,
 	},
+	"recursion": {
+		"name": "Рекурсия", "kind": "bullet", "cost": 2, "cooldown": 0.32, "rare": true,
+		"damage": 4.0, "speed": 560.0, "count": 1, "spread": 3.0, "size": 6.0, "split": 3,
+		"color": Color(0.9, 0.5, 1.0), "sfx": "shoot", "shake": 1.0, "length": 16.0,
+	},
+	"bruteforce": {
+		"name": "Брутфорс", "kind": "bullet", "cost": 3, "cooldown": 0.42, "rare": true,
+		"damage": 5.0, "speed": 430.0, "count": 2, "spread": 22.0, "size": 5.0, "homing": true,
+		"color": Color(1.0, 0.45, 0.2), "sfx": "rocket", "shake": 1.5, "length": 18.0,
+	},
 	"rocket": {
 		"name": "Форматтер", "kind": "rocket", "cost": 6, "cooldown": 0.85,
 		"damage": 14.0, "speed": 400.0, "count": 1, "spread": 2.0, "size": 7.0, "radius": 95.0,
@@ -45,6 +55,9 @@ static func random_id(exclude: Array) -> String:
 	var ids: Array = []
 	for id in DATA.keys():
 		if id != "ping" and not exclude.has(id):
+			# редкое оружие выпадает реже и только со 2-го сектора
+			if DATA[id].get("rare", false) and (Global.floor_num < 2 or randf() > 0.4):
+				continue
 			ids.append(id)
 	if ids.is_empty():
 		return "smg"

@@ -14,6 +14,9 @@ const TYPES := {
 	"trojan": {"hp": 12.0, "speed": 95.0,  "radius": 15.0, "color": Color(1.0, 0.65, 0.2), "score": 15},
 	"worm":   {"hp": 38.0, "speed": 55.0,  "radius": 21.0, "color": Color(0.7, 0.4, 1.0),  "score": 30},
 	"glitch": {"hp": 6.0,  "speed": 215.0, "radius": 12.0, "color": Color(1.0, 1.0, 0.3),  "score": 15},
+	"phantom":   {"hp": 14.0, "speed": 120.0, "radius": 14.0, "color": Color(0.6, 0.9, 1.0), "score": 25},
+	"encryptor": {"hp": 26.0, "speed": 70.0,  "radius": 17.0, "color": Color(0.3, 1.0, 0.5), "score": 35},
+	"shard":  {"hp": 22.0, "speed": 140.0, "radius": 15.0, "color": Color(1.0, 0.25, 0.45), "score": 40},
 }
 
 var kind := "bug"
@@ -38,6 +41,16 @@ var _arm_t := 0.0
 var _pop := 0.0         # «сплющивание» при попадании
 var _trail: Array[Vector2] = []   # история позиций (хвост червя)
 var _glow: Sprite2D
+var _stun := 0.0
+var elite := false
+var elite_trait := ""          # fast / armored / splitter
+var eshield := 0.0             # щит от «Шифровальщика»
+var _tele_t := 2.0
+
+
+## Оглушение (ультимейт игрока): враг замирает.
+func stun(sec: float) -> void:
+	_stun = maxf(_stun, sec * (0.3 if kind == "boss" else 1.0))
 
 
 func _ready() -> void:
@@ -72,6 +85,14 @@ func _init_stats() -> void:
 	radius = d["radius"]
 	color = d["color"]
 	score_value = d["score"]
+	if elite:
+		elite_trait = ["fast", "armored", "splitter"].pick_random()
+		max_hp *= 2.5
+		hp = max_hp
+		radius *= 1.3
+		score_value *= 3
+		if elite_trait == "fast":
+			speed *= 1.5
 
 
 func _player() -> Player:
@@ -95,7 +116,10 @@ func _physics_process(delta: float) -> void:
 			_trail.pop_back()
 	var desired := Vector2.ZERO
 	var player := _player()
-	if player != null:
+	if _stun > 0.0:
+		_stun -= delta
+		_flash = maxf(_flash, 0.3 + 0.3 * sin(_t * 30.0))
+	elif player != null:
 		desired = _ai(delta, player)
 	desired += _separation()
 	velocity = desired + _knock
@@ -146,6 +170,50 @@ func _ai(delta: float, player: Player) -> Vector2:
 				Sfx.play("enemy_shoot")
 			return dir * speed
 
+		"shard":
+			# Осколок ядра кружит вокруг игрока и стреляет очередями
+			_shoot_t -= delta
+			if _shoot_t <= 0.0 and _can_see(player.global_position):
+				_shoot_t = 1.3
+				for a in [-8.0, 8.0]:
+					_shoot(dir.rotated(deg_to_rad(a)), 280.0, Color(1.0, 0.3, 0.5))
+				Sfx.play("enemy_shoot")
+			var want := 240.0
+			return (dir.orthogonal() * _strafe + dir * clampf((dist - want) / 100.0, -1.0, 1.0)).normalized() * speed
+
+		"phantom":
+			# Фантом: исчезает и появляется рядом с игроком, сразу даёт очередь
+			_tele_t -= delta
+			if _tele_t <= 0.0:
+				_tele_t = randf_range(2.2, 3.2)
+				var target := player.global_position + Vector2.from_angle(randf() * TAU) * randf_range(170.0, 240.0)
+				if room != null:
+					target = target.clamp(room.rect.position + Vector2(40, 40), room.rect.end - Vector2(40, 40))
+				FX.burst(global_position, color, 12, 160.0, 0.3)
+				global_position = target
+				FX.burst(global_position, color, 12, 160.0, 0.3)
+				FX.flash(global_position, color, 60.0, 0.2)
+				Sfx.play("dash", 0.2)
+				var aim := (player.global_position - global_position).normalized()
+				for a in [-12.0, 0.0, 12.0]:
+					_shoot(aim.rotated(deg_to_rad(a)), 260.0, Color(0.6, 0.9, 1.0))
+			return dir.orthogonal() * _strafe * speed * 0.6
+
+		"encryptor":
+			# Шифровальщик: держится позади и раз в 4 с ставит щиты союзникам рядом
+			_shoot_t -= delta
+			if _shoot_t <= 0.0:
+				_shoot_t = 4.0
+				for e in get_tree().get_nodes_in_group("enemies"):
+					if e != self and e.global_position.distance_to(global_position) < 260.0:
+						e.eshield = 12.0
+						FX.flash(e.global_position, Color(0.3, 1.0, 0.5), 50.0, 0.3)
+				FX.ring(global_position, 260.0, Color(0.3, 1.0, 0.5), 0.5)
+				Sfx.play("pickup", 0.1)
+			if dist < 300.0:
+				return -dir * speed
+			return dir.orthogonal() * _strafe * speed * 0.5
+
 		"glitch":
 			if _arming:
 				_arm_t -= delta
@@ -166,6 +234,8 @@ func _glitch_explode(player: Player) -> void:
 		player.take_damage(2, (player.global_position - global_position).normalized())
 	FX.ring(global_position, 90.0, color)
 	FX.shockwave(global_position, 1.0)
+	FX.light(global_position, color, 360.0, 1.5, 0.4)
+	FX.vibrate(40)
 	Sfx.play("explode")
 	FX.shake(5.0)
 	_die()
@@ -198,6 +268,17 @@ func _shoot(dir: Vector2, spd: float, col := Color(1.0, 0.35, 0.3)) -> void:
 func take_damage(amount: float, dir := Vector2.ZERO) -> void:
 	if dead:
 		return
+	if elite and elite_trait == "armored":
+		amount *= 0.5
+	if eshield > 0.0:
+		var absorbed := minf(eshield, amount)
+		eshield -= absorbed
+		amount -= absorbed
+		if eshield <= 0.0:
+			FX.burst(global_position, Color(0.3, 1.0, 0.5), 10, 180.0, 0.3)
+		if amount <= 0.0:
+			_flash = 0.5
+			return
 	hp -= amount
 	_flash = 1.0
 	_pop = 1.0
@@ -218,13 +299,22 @@ func _die() -> void:
 	FX.flash(global_position, color, radius * 6.0, 0.3)
 	FX.ring(global_position, radius * 3.0, color, 0.3)
 	FX.shockwave(global_position, 0.35)
+	FX.light(global_position, color, 240.0, 1.0, 0.3)
 	FX.scorch(global_position, color, radius * 1.4)
 	FX.shake(4.0)
 	FX.hitstop(0.035)
 	Sfx.play("die")
-	Global.add_score(score_value * Global.floor_num)
-	Global.kills += 1
+	Global.add_kill(score_value * Global.floor_num, global_position)
+	Global.stat_kill(kind)
+	var p := _player()
+	if p != null:
+		p.add_ult(14.0 if kind != "boss" else 0.0)
+		if p.perk("vampire") > 0 and Global.kills % 8 == 0:
+			p.heal(1)
 	_drop()
+	if elite and elite_trait == "splitter" and room != null:
+		for i in 2:
+			room.summon("bug", global_position + Vector2.from_angle(i * PI) * 30.0)
 	died.emit(self)
 	queue_free()
 
@@ -260,6 +350,16 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, squash)
 
 	var dark := color.darkened(0.85)
+	# Аура элиты и щит шифровальщика
+	if elite:
+		var a := _t * 2.0
+		draw_arc(Vector2.ZERO, radius * 1.6, a, a + PI * 0.8, 16, Color(1.0, 0.85, 0.3, 0.9), 3.0, true)
+		draw_arc(Vector2.ZERO, radius * 1.6, a + PI, a + PI * 1.8, 16, Color(1.0, 0.85, 0.3, 0.9), 3.0, true)
+	if eshield > 0.0:
+		var pts := PackedVector2Array()
+		for i in 7:
+			pts.append(Vector2.from_angle(i * TAU / 6.0 + _t) * radius * 1.35)
+		draw_polyline(pts, Color(0.3, 1.0, 0.5, 0.8), 2.5, true)
 	match kind:
 		"bug":
 			_draw_bug(col, dark)
@@ -269,6 +369,26 @@ func _draw() -> void:
 			_draw_worm(col, dark)
 		"glitch":
 			_draw_glitch(col)
+		"phantom":
+			var f := Vector2.RIGHT.rotated(_t * 0.5)
+			var tri := PackedVector2Array([f * radius * 1.3, f.rotated(2.4) * radius, f.rotated(-2.4) * radius])
+			draw_colored_polygon(tri, Color(col, 0.25 + 0.15 * sin(_t * 6.0)))
+			tri.append(tri[0])
+			draw_polyline(tri, Color(col, 0.9), 2.0, true)
+			draw_circle(Vector2.ZERO, 4.0, Color.WHITE)
+		"encryptor":
+			draw_rect(Rect2(-radius * 0.8, -radius * 0.3, radius * 1.6, radius * 1.2), dark)
+			draw_rect(Rect2(-radius * 0.8, -radius * 0.3, radius * 1.6, radius * 1.2), col, false, 2.5)
+			draw_arc(Vector2(0, -radius * 0.3), radius * 0.5, PI, TAU, 12, col, 3.0, true)
+			draw_circle(Vector2(0, radius * 0.2), 3.0, Color.WHITE)
+		"shard":
+			var pts := PackedVector2Array()
+			for i in 3:
+				pts.append(Vector2.from_angle(_t * 3.0 + i * TAU / 3.0) * radius * 1.2)
+			draw_colored_polygon(pts, dark)
+			pts.append(pts[0])
+			draw_polyline(pts, col, 3.0, true)
+			draw_circle(Vector2.ZERO, 5.0 + sin(_t * 10.0) * 1.5, Color.WHITE)
 
 
 func _draw_bug(col: Color, dark: Color) -> void:

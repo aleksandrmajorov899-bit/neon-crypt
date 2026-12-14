@@ -16,8 +16,15 @@ var _music_thread: Thread
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# Отдельные звуковые шины для музыки и эффектов — чтобы регулировать громкость
+	for bus_name in ["Music", "SFX"]:
+		if AudioServer.get_bus_index(bus_name) < 0:
+			AudioServer.add_bus()
+			AudioServer.set_bus_name(AudioServer.bus_count - 1, bus_name)
+			AudioServer.set_bus_send(AudioServer.bus_count - 1, "Master")
 	for i in POOL_SIZE:
 		var p := AudioStreamPlayer.new()
+		p.bus = "SFX"
 		add_child(p)
 		_players.append(p)
 	# имя: [частота начала, частота конца, длительность, форма волны, громкость]
@@ -40,15 +47,22 @@ func _ready() -> void:
 	_sounds["empty"] = _gen(160, 140, 0.06, "square", 0.2)
 	_sounds["boss"] = _gen(90, 50, 0.9, "saw", 0.45)
 	_sounds["clear"] = _gen_seq([523.0, 659.0, 784.0, 1047.0], 0.08, "square", 0.2)
+	_sounds["ult"] = _gen(150, 2400, 0.9, "sine", 0.45)
 	_sounds["win"] = _gen_seq([523.0, 659.0, 784.0, 659.0, 784.0, 1047.0, 1319.0], 0.12, "square", 0.22)
 	_sounds["lose"] = _gen_seq([392.0, 330.0, 262.0, 196.0], 0.18, "saw", 0.25)
 
 	# Музыка генерируется в отдельном потоке, чтобы не тормозить запуск
 	music = AudioStreamPlayer.new()
 	music.volume_db = -6.0
+	music.bus = "Music"
 	add_child(music)
-	_music_thread = Thread.new()
-	_music_thread.start(_build_music)
+	Global.apply_audio()
+	if OS.has_feature("web"):
+		# В браузерной сборке без потоков генерируем музыку чуть позже в основном потоке
+		get_tree().create_timer(0.5).timeout.connect(_build_music)
+	else:
+		_music_thread = Thread.new()
+		_music_thread.start(_build_music)
 
 
 ## Проиграть звук по имени. pitch_var — случайный разброс высоты тона.
@@ -168,7 +182,8 @@ func _build_music() -> void:
 
 
 func _on_music_ready(stream: AudioStreamWAV) -> void:
-	_music_thread.wait_to_finish()
+	if _music_thread != null:
+		_music_thread.wait_to_finish()
 	music.stream = stream
 	music.play()
 

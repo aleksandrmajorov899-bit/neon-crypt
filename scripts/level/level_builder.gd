@@ -13,7 +13,7 @@ const COMBAT_SIZES := [Vector2(640, 448), Vector2(704, 448), Vector2(768, 512), 
 
 ## Цвета сектора: у каждого свой оттенок.
 static func palette(floor_num: int) -> Dictionary:
-	match floor_num:
+	match ((floor_num - 1) % 3) + 1:
 		2:
 			return {
 				"bg": Color(0.008, 0.02, 0.015), "floor": Color(0.012, 0.04, 0.03),
@@ -92,6 +92,14 @@ static func build(parent: Node2D, layout: Dictionary, pal: Dictionary) -> Array:
 		cs.position = w.get_center()
 		body.add_child(cs)
 	parent.add_child(body)
+
+	# Тени: каждая стена — LightOccluder2D, свет героя не проходит сквозь неё
+	for w in walls:
+		var occ := LightOccluder2D.new()
+		var poly := OccluderPolygon2D.new()
+		poly.polygon = PackedVector2Array([w.position, Vector2(w.end.x, w.position.y), w.end, Vector2(w.position.x, w.end.y)])
+		occ.occluder = poly
+		parent.add_child(occ)
 
 	view.walls = walls
 	parent.add_child(view)   # добавляем после заполнения: в _ready() создаются пол и свечение

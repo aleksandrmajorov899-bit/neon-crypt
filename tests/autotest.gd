@@ -93,6 +93,11 @@ func _run() -> void:
 	await _wait(2.5)
 	_check(Global.game.game_over, "победа засчитана, очки: %d" % Global.score)
 	await _shot("08_victory")
+	# Бесконечный режим: продолжаем после победы
+	Global.game.hud._close_overlay()
+	Global.game.continue_endless()
+	await _wait(3.0)
+	_check(Global.floor_num == 4 and Global.game.rooms.size() > 0 and Global.endless, "бесконечный режим: сектор %d" % Global.floor_num)
 	print("=== АВТОТЕСТ ЗАВЕРШЁН, ошибок: ", _errors)
 	get_tree().quit(1 if _errors > 0 else 0)
 

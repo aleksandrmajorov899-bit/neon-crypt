@@ -23,6 +23,10 @@ var max_energy := 200
 var energy := 200
 var weapons: Array[String] = ["ping"]
 var current := 0
+var perks: Dictionary = {}     # id перка -> уровень (см. perks.gd)
+var body_color := Color(0.25, 0.95, 1.0)   # цвет героя
+var speed_mult := 1.0
+var ult := 0.0                 # заряд ультимейта 0..100
 
 var touch: TouchControls = null   # сенсорное управление (только на телефоне)
 var aim_dir := Vector2.RIGHT
@@ -62,7 +66,18 @@ func _ready() -> void:
 	z_index = 5
 
 	# Пятно света вокруг героя (освещает пол) и ореол корпуса
-	var light := FX.make_glow(Color(0.25, 0.85, 1.0, 0.16), 260.0)
+	var pool := FX.make_glow(Color(0.25, 0.85, 1.0, 0.08), 200.0)
+	add_child(pool)
+	# Динамический свет героя: PointLight2D с тенями от стен (LightOccluder2D)
+	var light := PointLight2D.new()
+	light.texture = FX.glow_tex
+	light.texture_scale = 7.0
+	light.color = Color(0.45, 0.9, 1.0)
+	light.energy = 1.1
+	light.shadow_enabled = Global.high_quality
+	light.shadow_filter = PointLight2D.SHADOW_FILTER_PCF5
+	light.shadow_filter_smooth = 3.0
+	light.shadow_color = Color(0, 0, 0, 0.9)
 	add_child(light)
 	_glow = FX.make_glow(Color(0.3, 0.9, 1.0, 0.55), 46.0)
 	add_child(_glow)
@@ -87,24 +102,118 @@ func _ready() -> void:
 	add_child(_thrusters)
 
 
+# --------- Герой ---------
+## Характеристики выбранного героя (см. Global.HEROES).
+func apply_hero(id: String, fresh: bool) -> void:
+	var h: Dictionary = Global.HEROES[id]
+	body_color = h["color"]
+	speed_mult = h["speed"]
+	if not fresh:
+		return
+	max_hp = h["hp"]
+	hp = max_hp
+	max_shield = h["shield"]
+	shield = max_shield
+	max_energy = h["energy"]
+	energy = max_energy
+	weapons.assign([h["weapon"]])
+	current = 0
+	if h["perk"] != "":
+		perks[h["perk"]] = 1
+
+
 # --------- Сохранение состояния между секторами ---------
 func load_state(st: Dictionary) -> void:
 	if st.is_empty():
 		return
+	max_hp = st.get("max_hp", max_hp)
+	max_shield = st.get("max_shield", max_shield)
+	max_energy = st.get("max_energy", max_energy)
 	hp = st["hp"]
 	shield = max_shield
 	energy = st["energy"]
+	perks = st.get("perks", {}).duplicate()
+	ult = st.get("ult", 0.0)
 	weapons.assign(st["weapons"])
 	current = st["current"]
 
 
 func save_state() -> Dictionary:
-	return {"hp": hp, "energy": energy, "weapons": weapons.duplicate(), "current": current}
+	return {"hp": hp, "max_hp": max_hp, "max_shield": max_shield, "max_energy": max_energy, "energy": energy,
+		"weapons": weapons.duplicate(), "current": current, "perks": perks.duplicate(), "ult": ult}
+
+
+# --------- Перки ---------
+func perk(id: String) -> int:
+	return int(perks.get(id, 0))
+
+
+func apply_perk(id: String) -> void:
+	perks[id] = perk(id) + 1
+	Global.stats["perks"] = int(Global.stats.get("perks", 0)) + 1
+	if Global.stats["perks"] >= 5:
+		Global.unlock("perks5")
+	match id:
+		"maxhp":
+			max_hp += 2
+			hp = mini(max_hp, hp + 2)
+		"shield":
+			max_shield += 1
+			shield = max_shield
+		"drone":
+			if Global.game != null:
+				Global.game.spawn_drones()
+	var d: Dictionary = Perks.DATA[id]
+	FX.popup(global_position + Vector2(0, -40), d["name"], d["color"], 22)
+	FX.ring(global_position, 90.0, d["color"], 0.5)
+	Sfx.play("clear")
+
+
+func damage_mult() -> float:
+	return 1.0 + 0.25 * perk("damage")
+
+
+## Заряд ультимейта за убийство.
+func add_ult(amount: float) -> void:
+	var was_full := ult >= 100.0
+	ult = minf(100.0, ult + amount * (1.0 + 0.5 * perk("ult")))
+	if ult >= 100.0 and not was_full:
+		FX.popup(global_position + Vector2(0, -46), "СКАНЕР ГОТОВ!", Color.WHITE, 22)
+		Sfx.play("pickup")
+
+
+## Ультимейт «Полное сканирование»: волна от героя уничтожает вражеские пули,
+## наносит урон всем врагам рядом и оглушает их.
+func ultimate() -> void:
+	if ult < 100.0 or dead:
+		return
+	ult = 0.0
+	Global.unlock("ult")
+	var r := 650.0
+	for b in get_tree().get_nodes_in_group("enemy_bullets"):
+		if b.global_position.distance_to(global_position) < r:
+			FX.burst(b.global_position, Color(0.6, 1.0, 1.0), 4, 100.0, 0.2)
+			b.queue_free()
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.global_position.distance_to(global_position) < r:
+			e.stun(1.6)
+			e.take_damage(30.0 * damage_mult(), (e.global_position - global_position).normalized())
+	FX.ring(global_position, r, Color(0.6, 1.0, 1.0), 0.7)
+	FX.ring(global_position, r * 0.6, Color.WHITE, 0.5)
+	FX.flash(global_position, Color(0.6, 1.0, 1.0), 500.0, 0.6)
+	FX.light(global_position, Color(0.6, 1.0, 1.0), 900.0, 2.2, 0.7)
+	FX.shockwave(global_position, 2.5)
+	FX.shake(16.0)
+	FX.hitstop(0.12)
+	FX.vibrate(200)
+	Sfx.play("ult")
+	if Global.game != null:
+		Global.game.hud.show_message("ПОЛНОЕ СКАНИРОВАНИЕ", Color(0.6, 1.0, 1.0), 1.2)
 
 
 # --------- Ввод ---------
 func _input(event: InputEvent) -> void:
-	if event is InputEventMouseMotion and not OS.has_feature("mobile"):
+	if event is InputEventMouseMotion and not Global.use_touch():
 		use_mouse = true
 
 
@@ -133,7 +242,7 @@ func _physics_process(delta: float) -> void:
 	var dash_pressed := Input.is_action_just_pressed("dash") or (touch != null and touch.consume("dash"))
 	if dash_pressed and _dash_cd <= 0.0:
 		_dash_t = DASH_TIME
-		_dash_cd = DASH_COOLDOWN
+		_dash_cd = DASH_COOLDOWN * (0.5 if perk("dash") > 0 else 1.0)
 		_dash_dir = move_dir
 		Sfx.play("dash")
 		FX.burst(global_position, Color(0.3, 0.9, 1.0), 10, 160.0, 0.3)
@@ -146,7 +255,7 @@ func _physics_process(delta: float) -> void:
 			_ghost_t = 0.03
 			_spawn_ghost()
 	else:
-		velocity = velocity.lerp(input * SPEED, minf(1.0, delta * 14.0))
+		velocity = velocity.lerp(input * SPEED * speed_mult * (1.0 + 0.15 * perk("speed")), minf(1.0, delta * 14.0))
 	move_and_slide()
 
 	# Двигатели работают при движении и бьют назад
@@ -154,7 +263,7 @@ func _physics_process(delta: float) -> void:
 	if _thrusters.emitting:
 		_thrusters.direction = -velocity.normalized()
 		_thrusters.position = -velocity.normalized() * 12.0
-	_glow.modulate.a = 0.45 + 0.1 * sin(_anim * 5.0)
+	_glow.modulate = Color(body_color, 0.45 + 0.1 * sin(_anim * 5.0))
 
 	_update_aim()
 
@@ -168,6 +277,10 @@ func _physics_process(delta: float) -> void:
 			interact()
 		else:
 			swap_weapon()
+
+	# Ультимейт
+	if Input.is_action_just_pressed("ultimate") or (touch != null and touch.consume("ult")):
+		ultimate()
 
 	# Стрельба
 	if Input.is_action_pressed("fire") or (touch != null and touch.fire_held):
@@ -241,7 +354,7 @@ func _try_fire() -> void:
 	if _cooldown > 0.0:
 		return
 	var w: Dictionary = Weapons.DATA[weapons[current]]
-	var cost: int = w["cost"]
+	var cost: int = int(ceil(float(w["cost"]) * (1.0 - 0.3 * perk("economy"))))
 	if energy < cost:
 		if _no_energy_msg <= 0.0:
 			FX.popup(global_position + Vector2(0, -34), "Нет энергии!", Color(0.4, 0.6, 1.0))
@@ -250,7 +363,7 @@ func _try_fire() -> void:
 		_cooldown = 0.25
 		return
 	energy -= cost
-	_cooldown = w["cooldown"]
+	_cooldown = float(w["cooldown"]) * pow(0.8, perk("rapid"))
 	var kind: String = w["kind"]
 	match kind:
 		"bullet", "rocket":
@@ -264,12 +377,17 @@ func _try_fire() -> void:
 	_kick = 1.0
 	if kind != "melee":
 		FX.flash(global_position + aim_dir * (24.0 + float(w["length"])), w["color"], 34.0, 0.08)
+		if float(w["shake"]) >= 2.0:
+			FX.light(global_position + aim_dir * 30.0, w["color"], 220.0, 1.0, 0.15)
 		velocity -= aim_dir * float(w["shake"]) * 18.0   # отдача толкает героя назад
 
 
 func _fire_bullets(w: Dictionary, is_rocket: bool) -> void:
 	var count: int = w["count"]
 	var spread: float = w["spread"]
+	if not is_rocket and perk("multishot") > 0:
+		count += perk("multishot")
+		spread = maxf(spread, 7.0 * count)
 	var muzzle := global_position + aim_dir * 22.0
 	for i in count:
 		var ang := randf_range(-spread, spread)
@@ -277,7 +395,11 @@ func _fire_bullets(w: Dictionary, is_rocket: bool) -> void:
 			ang = lerpf(-spread, spread, float(i) / (count - 1)) + randf_range(-3.0, 3.0)
 		var dir := aim_dir.rotated(deg_to_rad(ang))
 		var spd: float = w["speed"] * randf_range(0.92, 1.05)
-		var b := Bullet.new().setup(muzzle, dir * spd, w["damage"], w["color"], w["size"], true)
+		var b := Bullet.new().setup(muzzle, dir * spd, float(w["damage"]) * damage_mult(), w["color"], w["size"], true)
+		b.bounces = perk("ricochet")
+		b.split = w.get("split", 0)
+		b.homing = w.get("homing", false)
+		b.pierce = perk("pierce")
 		if is_rocket:
 			b.explode_radius = w["radius"]
 		Global.game.entities.add_child(b)
@@ -290,11 +412,13 @@ func _fire_laser(w: Dictionary) -> void:
 	var hit := get_world_2d().direct_space_state.intersect_ray(q)
 	if not hit.is_empty():
 		to = hit["position"]
+		if hit["collider"] != null and hit["collider"].has_method("take_damage"):
+			hit["collider"].take_damage(float(w["damage"]) * damage_mult(), aim_dir)   # бочка
 	# Луч пробивает всех врагов на линии
 	for e in get_tree().get_nodes_in_group("enemies"):
 		var p := Geometry2D.get_closest_point_to_segment(e.global_position, from, to)
 		if p.distance_to(e.global_position) < e.radius + 10.0:
-			e.take_damage(w["damage"], aim_dir)
+			e.take_damage(float(w["damage"]) * damage_mult(), aim_dir)
 	FX.laser(from, to, w["color"], 10.0)
 
 
@@ -306,7 +430,7 @@ func _swing(w: Dictionary) -> void:
 	for e in get_tree().get_nodes_in_group("enemies"):
 		var to_e: Vector2 = e.global_position - global_position
 		if to_e.length() < _slash_range + e.radius and absf(aim_dir.angle_to(to_e)) < max_angle:
-			e.take_damage(w["damage"], to_e.normalized())
+			e.take_damage(float(w["damage"]) * damage_mult(), to_e.normalized())
 	# Меч уничтожает вражеские пули
 	for b in get_tree().get_nodes_in_group("enemy_bullets"):
 		var to_b: Vector2 = b.global_position - global_position
@@ -321,7 +445,7 @@ func _regen_shield(delta: float) -> void:
 		_shield_acc = 0.0
 		return
 	_shield_acc += delta
-	if _shield_acc >= SHIELD_REGEN:
+	if _shield_acc >= SHIELD_REGEN * (0.6 if perk("shield") > 0 else 1.0):
 		_shield_acc = 0.0
 		shield += 1
 
@@ -336,6 +460,7 @@ func take_damage(amount: float, dir := Vector2.ZERO) -> void:
 		shield -= absorbed
 		dmg -= absorbed
 	hp -= dmg
+	Global.stats["damage_taken"] = int(Global.stats.get("damage_taken", 0)) + int(ceil(amount))
 	_invuln = 0.8
 	velocity += dir * 260.0
 	FX.shake(9.0)
@@ -343,6 +468,7 @@ func take_damage(amount: float, dir := Vector2.ZERO) -> void:
 	FX.burst(global_position, Color(1.0, 0.3, 0.35), 14, 220.0)
 	FX.flash(global_position, Color(1.0, 0.2, 0.3), 90.0, 0.25)
 	FX.shockwave(global_position, 0.5)
+	FX.vibrate(70)
 	if Global.game != null:
 		Global.game.damage_flash()
 	Sfx.play("hurt")
@@ -387,7 +513,7 @@ func _hex(center: Vector2, r: float, rot := PI / 6.0) -> PackedVector2Array:
 
 
 func _draw() -> void:
-	var cyan := Color(0.25, 0.95, 1.0)
+	var cyan := body_color
 	var col := cyan
 	var hurt := _invuln > 0.0 and int(_anim * 20.0) % 2 == 0
 	if hurt:
@@ -461,6 +587,9 @@ func _draw_weapon() -> void:
 			draw_colored_polygon(PackedVector2Array([base - s * 4, tip, base + s * 4]), Color(c, 0.35))
 			draw_polyline(PackedVector2Array([base - s * 4, tip, base + s * 4]), c, 2.0, true)
 			draw_line(base - s * 8, base + s * 8, Color.WHITE, 3.0)
+		"recursion", "bruteforce":
+			_quad(base - s * 5, base + d * 18 - s * 3, base + d * 18 + s * 3, base + s * 5, dark, c)
+			draw_circle(base + d * 9, 3.5 + sin(_anim * 8.0), c)
 		"rocket":
 			_quad(base - s * 7, base + d * 20 - s * 7, base + d * 20 + s * 7, base + s * 7, dark, c)
 			draw_circle(base + d * 20, 5.0, Color(1.0, 0.8, 0.4, 0.8))

@@ -7,6 +7,30 @@ const SAVE_PATH := "user://save.cfg"
 const FLOOR_COUNT := 3
 const FLOOR_NAMES := ["Загрузочный сектор", "Системный реестр", "Ядро ОС"]
 
+## Герои: у каждого свои характеристики и стартовое оружие.
+const HEROES := {
+	"neon":    {"name": "NEON-1",      "desc": "Сбалансированный прототип", "hp": 6, "shield": 4, "energy": 200, "speed": 1.0,
+		"weapon": "ping", "color": Color(0.25, 0.95, 1.0), "perk": ""},
+	"scanner": {"name": "СКАНЕР",      "desc": "Хрупкий, много энергии, лазер\nи быстрый ультимейт", "hp": 4, "shield": 3, "energy": 320, "speed": 1.08,
+		"weapon": "laser", "color": Color(0.85, 1.0, 0.3), "perk": "ult"},
+	"wall":    {"name": "БРАНДМАУЭР",  "desc": "Танк: много HP и щита,\nмедленнее, дробовик", "hp": 9, "shield": 6, "energy": 160, "speed": 0.85,
+		"weapon": "shotgun", "color": Color(1.0, 0.6, 0.2), "perk": ""},
+}
+
+## Достижения: id -> [название, описание]
+const ACHIEVEMENTS := {
+	"first_kill": ["Первое удаление", "Уничтожь первый вирус"],
+	"combo20": ["Серийный антивирус", "Набери комбо 20"],
+	"clean_room": ["Без единой царапины", "Зачисти комнату, не получив урона"],
+	"ult": ["Полное сканирование", "Используй ультимейт"],
+	"perks5": ["Эволюция", "Собери 5 перков за забег"],
+	"barrels": ["Пиротехник", "Взорви 10 битых файлов"],
+	"boss": ["ROT.exe удалён", "Победи Ядро вируса"],
+	"deep": ["Глубже некуда", "Дойди до 5-го сектора"],
+	"rich": ["Майнер данных", "Накопи 60 данных"],
+	"all_heroes": ["Три антивируса", "Сыграй за всех героев"],
+}
+
 # --- Рекорды (сохраняются между запусками) ---
 var best_score := 0
 var best_floor := 0
@@ -18,9 +42,26 @@ var floor_num := 1
 var score := 0
 var kills := 0
 var run_time := 0.0
-var player_state: Dictionary = {}  # HP, щит, энергия, оружие — переносится между секторами
+var player_state: Dictionary = {}
+var data := 0           # валюта «данные» — тратится в магазине между секторами
+var combo := 0          # серия убийств подряд
+var combo_t := 0.0      # сколько секунд осталось, чтобы продолжить серию
+const COMBO_TIME := 2.5  # HP, щит, энергия, оружие — переносится между секторами
 
 var game: Node = null  # ссылка на текущую игровую сцену (Game)
+var hero := "neon"
+var endless := false            # бесконечный режим после победы
+var achievements: Dictionary = {}   # id -> true
+var heroes_played: Dictionary = {}
+var barrels_total := 0
+# Статистика забега
+var stats: Dictionary = {}
+var _toast_layer: CanvasLayer
+var vibration := true      # настройка: вибрация
+var music_volume := 0.8    # настройка: громкость музыки 0..1
+var sfx_volume := 1.0      # настройка: громкость звуков 0..1
+var high_quality := true   # настройка: bloom и тени
+var hitstop_until := 0     # до какого момента (мс) длится стоп-кадр
 var autotest := false  # режим автотеста — ничего не сохраняем
 
 
@@ -28,7 +69,11 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_setup_input()
 	load_save()
+	if OS.has_feature("web") and DisplayServer.is_touchscreen_available():
+		_setup_rotate_hint()
 	# Режим автотеста для разработчика: godot --path . -- --autotest
+	if "--uishots" in OS.get_cmdline_user_args():
+		add_child(load("res://tests/ui_shots.gd").new())
 	if "--quickshots" in OS.get_cmdline_user_args():
 		autotest = true
 		add_child(load("res://tests/shots.gd").new())
@@ -39,6 +84,18 @@ func _ready() -> void:
 		autotest = true
 		var tester: Node = load("res://tests/autotest.gd").new()
 		add_child(tester)
+
+
+## Снимаем стоп-кадр по реальному времени. Global работает всегда (даже на паузе),
+## поэтому замедление не может «залипнуть».
+func _process(delta: float) -> void:
+	if combo > 0 and not get_tree().paused:
+		combo_t -= delta
+		if combo_t <= 0.0:
+			combo = 0
+	if hitstop_until > 0 and Time.get_ticks_msec() >= hitstop_until:
+		hitstop_until = 0
+		Engine.time_scale = 1.0
 
 
 ## Нужно ли показывать сенсорное управление.
@@ -57,9 +114,10 @@ func _setup_input() -> void:
 	_bind("swap", [KEY_Q])
 	_bind("interact", [KEY_E, KEY_F])
 	_bind("pause", [KEY_ESCAPE, KEY_P])
+	_bind("ultimate", [KEY_R])
 	# На телефоне касание эмулирует мышь, поэтому мышиные кнопки там не назначаем,
 	# иначе любое касание экрана было бы выстрелом.
-	if not OS.has_feature("mobile"):
+	if not OS.has_feature("mobile") and not (OS.has_feature("web") and DisplayServer.is_touchscreen_available()):
 		_bind_mouse("fire", MOUSE_BUTTON_LEFT)
 		_bind_mouse("dash", MOUSE_BUTTON_RIGHT)
 
@@ -79,11 +137,55 @@ func _bind_mouse(action: String, button: MouseButton) -> void:
 	InputMap.action_add_event(action, ev)
 
 
+# ---------------- Подсказка «поверните телефон» (веб-версия) ----------------
+var _rotate_layer: CanvasLayer
+var _paused_by_hint := false
+
+
+func _setup_rotate_hint() -> void:
+	_rotate_layer = CanvasLayer.new()
+	_rotate_layer.layer = 100
+	add_child(_rotate_layer)
+	var bg := ColorRect.new()
+	bg.color = Color(0.01, 0.02, 0.05)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_rotate_layer.add_child(bg)
+	var l := Label.new()
+	l.text = "NEON CRYPT\n\nПоверните телефон\nгоризонтально"
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.set_anchors_preset(Control.PRESET_FULL_RECT)
+	l.add_theme_font_size_override("font_size", 44)
+	l.add_theme_color_override("font_color", Color(0.3, 0.92, 1.0))
+	bg.add_child(l)
+	get_viewport().size_changed.connect(_update_rotate_hint)
+	_update_rotate_hint()
+
+
+func _update_rotate_hint() -> void:
+	var s := get_viewport().get_visible_rect().size
+	var portrait := s.y > s.x
+	_rotate_layer.visible = portrait
+	if portrait and not get_tree().paused:
+		get_tree().paused = true
+		_paused_by_hint = true
+	elif not portrait and _paused_by_hint:
+		get_tree().paused = false
+		_paused_by_hint = false
+
+
 # ---------------- Забег ----------------
 func new_run() -> void:
 	floor_num = 1
 	score = 0
 	kills = 0
+	combo = 0
+	data = 0
+	endless = false
+	stats = {"kills_by": {}, "max_combo": 0, "damage_taken": 0, "shots": 0, "perks": 0, "rooms_clean": 0}
+	heroes_played[hero] = true
+	if heroes_played.size() >= 3:
+		unlock("all_heroes")
 	run_time = 0.0
 	player_state = {}
 	runs += 1
@@ -93,8 +195,93 @@ func add_score(value: int) -> void:
 	score += value
 
 
+## Множитель очков за серию: каждые 5 убийств подряд +1 (максимум x5).
+func combo_mult() -> int:
+	return mini(5, 1 + combo / 5)
+
+
+## Убийство врага: серия, множитель, очки.
+func add_kill(base_score: int, pos: Vector2) -> void:
+	kills += 1
+	data += 1 + base_score / 30
+	unlock("first_kill")
+	if data >= 60:
+		unlock("rich")
+	combo += 1
+	combo_t = COMBO_TIME
+	score += base_score * combo_mult()
+	if stats.has("max_combo"):
+		stats["max_combo"] = maxi(stats["max_combo"], combo)
+	if combo >= 20:
+		unlock("combo20")
+	if combo % 5 == 0 and combo <= 20:
+		FX.popup(pos + Vector2(0, -50), "КОМБО x%d!" % combo_mult(), Color(1.0, 0.85, 0.3), 26)
+
+
 func floor_name() -> String:
-	return FLOOR_NAMES[clampi(floor_num - 1, 0, FLOOR_NAMES.size() - 1)]
+	if floor_num > FLOOR_NAMES.size():
+		return "Глубокий сектор"
+	return FLOOR_NAMES[floor_num - 1]
+
+
+## Есть ли на этом этаже финальный босс (каждый 3-й сектор).
+func is_boss_floor() -> bool:
+	return floor_num % FLOOR_COUNT == 0
+
+
+## Отметить статистику: убийство по типу врага.
+func stat_kill(kind: String) -> void:
+	if stats.has("kills_by"):
+		stats["kills_by"][kind] = int(stats["kills_by"].get(kind, 0)) + 1
+
+
+# ---------------- Достижения ----------------
+func unlock(id: String) -> void:
+	if achievements.has(id) or autotest:
+		return
+	achievements[id] = true
+	save_game()
+	_toast("ДОСТИЖЕНИЕ: " + ACHIEVEMENTS[id][0], ACHIEVEMENTS[id][1])
+	Sfx.play("win")
+
+
+## Всплывающая плашка сверху экрана (работает и в меню, и в игре).
+func _toast(title: String, text: String) -> void:
+	if _toast_layer == null:
+		_toast_layer = CanvasLayer.new()
+		_toast_layer.layer = 50
+		add_child(_toast_layer)
+	var panel := PanelContainer.new()
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.02, 0.05, 0.08, 0.95)
+	st.border_color = Color(1.0, 0.85, 0.3)
+	st.set_border_width_all(2)
+	st.set_content_margin_all(14)
+	st.shadow_color = Color(1.0, 0.85, 0.3, 0.3)
+	st.shadow_size = 10
+	panel.add_theme_stylebox_override("panel", st)
+	var box := VBoxContainer.new()
+	panel.add_child(box)
+	var t := Label.new()
+	t.text = title
+	t.add_theme_font_size_override("font_size", 22)
+	t.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
+	box.add_child(t)
+	var d := Label.new()
+	d.text = text
+	d.add_theme_font_size_override("font_size", 16)
+	box.add_child(d)
+	panel.anchor_left = 0.5
+	panel.anchor_right = 0.5
+	panel.offset_left = -240
+	panel.offset_right = 240
+	panel.offset_top = -120
+	_toast_layer.add_child(panel)
+	var tw := panel.create_tween()
+	tw.tween_property(panel, "offset_top", 90.0, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(2.6)
+	tw.tween_property(panel, "modulate:a", 0.0, 0.4)
+	tw.tween_callback(panel.queue_free)
 
 
 ## Завершить забег, обновить рекорды. Возвращает true, если поставлен новый рекорд.
@@ -118,6 +305,13 @@ func save_game() -> void:
 	cfg.set_value("stats", "best_floor", best_floor)
 	cfg.set_value("stats", "wins", wins)
 	cfg.set_value("stats", "runs", runs)
+	cfg.set_value("progress", "achievements", achievements.keys())
+	cfg.set_value("progress", "heroes_played", heroes_played.keys())
+	cfg.set_value("progress", "barrels_total", barrels_total)
+	cfg.set_value("settings", "vibration", vibration)
+	cfg.set_value("settings", "music_volume", music_volume)
+	cfg.set_value("settings", "sfx_volume", sfx_volume)
+	cfg.set_value("settings", "high_quality", high_quality)
 	cfg.save(SAVE_PATH)
 
 
@@ -129,3 +323,21 @@ func load_save() -> void:
 	best_floor = cfg.get_value("stats", "best_floor", 0)
 	wins = cfg.get_value("stats", "wins", 0)
 	runs = cfg.get_value("stats", "runs", 0)
+	for id in cfg.get_value("progress", "achievements", []):
+		achievements[id] = true
+	for id in cfg.get_value("progress", "heroes_played", []):
+		heroes_played[id] = true
+	barrels_total = cfg.get_value("progress", "barrels_total", 0)
+	vibration = cfg.get_value("settings", "vibration", true)
+	music_volume = cfg.get_value("settings", "music_volume", 0.8)
+	sfx_volume = cfg.get_value("settings", "sfx_volume", 1.0)
+	high_quality = cfg.get_value("settings", "high_quality", true)
+
+
+## Применить громкость к звуковым шинам Music и SFX (их создаёт sfx.gd).
+func apply_audio() -> void:
+	for pair in [["Music", music_volume], ["SFX", sfx_volume]]:
+		var idx := AudioServer.get_bus_index(pair[0])
+		if idx >= 0:
+			AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(float(pair[1]), 0.001)))
+			AudioServer.set_bus_mute(idx, float(pair[1]) <= 0.01)
