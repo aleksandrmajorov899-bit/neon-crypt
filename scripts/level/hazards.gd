@@ -84,9 +84,10 @@ class SparkPanel extends Node2D:
 			var ph := _phase()
 			if ph >= CYCLE - 0.3 and ph - delta < CYCLE - 0.3:
 				_discharge()
-			elif randf() < delta * 3.0:
+			elif randf() < delta * 3.0 and Global.game.on_screen(global_position):
 				FX.burst(global_position + Vector2(randf_range(-SIZE, SIZE), randf_range(-SIZE, SIZE)) * 0.45, Color(0.6, 0.9, 1.0), 3, 120.0, 0.2, 2.0)
-		queue_redraw()
+		if Global.game.on_screen(global_position):   # оптимизация: за экраном не перерисовываем
+			queue_redraw()
 
 	func _discharge() -> void:
 		var rect := Rect2(global_position - Vector2(SIZE, SIZE) * 0.5, Vector2(SIZE, SIZE))
@@ -151,7 +152,8 @@ class AcidPool extends Node2D:
 			if _tick <= 0.0:
 				_tick = 1.2
 				p.take_damage(1, Vector2.ZERO)
-		queue_redraw()
+		if Global.game.on_screen(global_position):   # оптимизация: за экраном не перерисовываем
+			queue_redraw()
 
 	func _draw() -> void:
 		var col := Color(0.4, 1.0, 0.3)
@@ -272,13 +274,14 @@ class MemoryLeak extends Node2D:
 		var to := global_position - p.global_position
 		var d := to.length()
 		if d < RADIUS:
-			p.global_position += to.normalized() * (90.0 * (1.0 - d / RADIUS)) * delta
+			p.push(to.normalized() * (110.0 * (1.0 - d / RADIUS)))
 			if d < 26.0 and _hit <= 0.0:
 				p.take_damage(1, -to.normalized())
 				_hit = 1.0
 
 	func _process(_delta: float) -> void:
-		queue_redraw()
+		if Global.game.on_screen(global_position):   # оптимизация: за экраном не перерисовываем
+			queue_redraw()
 
 	func _draw() -> void:
 		var col := Color(0.7, 0.3, 1.0)

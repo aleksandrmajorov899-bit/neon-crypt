@@ -30,7 +30,8 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_t += delta
 	_flash = maxf(0.0, _flash - delta * 5.0)
-	queue_redraw()
+	if Global.game.on_screen(global_position):   # оптимизация: за экраном не перерисовываем
+		queue_redraw()
 
 
 func take_damage(amount: float, _dir := Vector2.ZERO) -> void:

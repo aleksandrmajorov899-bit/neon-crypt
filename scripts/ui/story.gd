@@ -169,9 +169,10 @@ func _draw_boot(f: Rect2, col: Color) -> void:
 		draw_arc(c, r, 0, TAU, 48, Color(col, 0.5 - i * 0.1), 2.0, true)
 	var k := minf(1.0, _t * 0.8)
 	var pts := PackedVector2Array()
-	for i in 7:
-		pts.append(c + Vector2.from_angle(i * TAU / 6.0 + PI / 6.0) * 42.0 * k)
+	for i in 6:
+		pts.append(c + Vector2.from_angle(i * TAU / 6.0 + PI / 6.0) * 42.0 * maxf(k, 0.05))
 	draw_colored_polygon(pts, Color(0.02, 0.1, 0.13))
+	pts.append(pts[0])
 	draw_polyline(pts, Color(0.3, 0.95, 1.0), 4.0, true)
 	draw_line(c + Vector2(-16, -4) * k, c + Vector2(16, -4) * k, Color.WHITE, 4.0)
 	draw_circle(c + Vector2(0, 12) * k, 6.0 * k, Color.WHITE)

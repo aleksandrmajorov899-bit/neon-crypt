@@ -54,6 +54,12 @@ var _light: PointLight2D
 ## lock — шифрование (нельзя сменить оружие), leak — утечка энергии.
 var debuffs: Dictionary = {}
 var _leak_acc := 0.0
+var _push := Vector2.ZERO   # внешний толчок (воронка «утечки памяти»), учитывается при движении
+
+
+## Толкнуть героя (с учётом стен — через move_and_slide, без телепортации).
+func push(v: Vector2) -> void:
+	_push += v
 var _heat := 0.0           # перегрев (проклятый перк «Разгон без охлаждения»)
 var _overheat := 0.0
 var _drain_t := 10.0       # «Паразит»: утечка вне боя
@@ -355,6 +361,8 @@ func _physics_process(delta: float) -> void:
 		Sfx.play("dash")
 		FX.burst(global_position, Color(0.3, 0.9, 1.0), 10, 160.0, 0.3)
 
+	velocity += _push
+	_push = Vector2.ZERO
 	if _dash_t > 0.0:
 		_dash_t -= delta
 		velocity = _dash_dir * DASH_SPEED
@@ -547,11 +555,14 @@ func _try_fire() -> void:
 		"melee":
 			_swing(w)
 	Sfx.play(w["sfx"])
-	FX.shake(w["shake"])
+	# Тряска и отдача — только у тяжёлого оружия (у автомата и пистолета они давали дрожание)
+	if float(w["shake"]) >= 2.0:
+		FX.shake(w["shake"])
 	_kick = 1.0
 	if kind != "melee":
 		FX.flash(global_position + aim_dir * (24.0 + float(w["length"])), w["color"], 34.0, 0.08)
-		velocity -= aim_dir * float(w["shake"]) * 18.0   # отдача толкает героя назад
+		if float(w["shake"]) >= 2.0:
+			velocity -= aim_dir * float(w["shake"]) * 18.0   # отдача толкает героя назад
 
 
 func _fire_bullets(w: Dictionary, is_rocket: bool) -> void:

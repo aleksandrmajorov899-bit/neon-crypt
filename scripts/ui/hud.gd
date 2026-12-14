@@ -27,6 +27,7 @@ var _overlay: Control = null
 var _overlay_kind := ""
 var _shown_score := 0
 var _rerolled := false
+var _frame := 0
 var _noise: Control
 
 
@@ -177,8 +178,12 @@ func _process(_delta: float) -> void:
 	var cr: Room = game.current_room
 	if cr != null and cr.in_combat and cr.event == "timed":
 		_score_label.text += "   ·   НА ВРЕМЯ: %d с" % maxi(0, int(cr.event_time)) if cr.event_time > 0.0 else "   ·   время вышло"
-	_stats.queue_redraw()
-	_minimap.queue_redraw()
+	# Оптимизация: панель перерисовываем через кадр, мини-карту — раз в 6 кадров
+	_frame += 1
+	if _frame % 2 == 0:
+		_stats.queue_redraw()
+	if _frame % 6 == 0:
+		_minimap.queue_redraw()
 	_combo.queue_redraw()
 	if player.has_debuff("noise") or _noise.get("was_on"):
 		_noise.queue_redraw()
@@ -655,7 +660,7 @@ class StatsPanel extends Control:
 		var h := 18.0
 		var sk := 8.0   # скос
 		draw_colored_polygon(_para(x, y, w, h, sk), Color(0, 0, 0, 0.6))
-		if segmented:
+		if segmented and mx <= 20:   # сегменты — только для небольших значений (иначе сотни фигур)
 			var seg := w / mx
 			for i in mx:
 				var filled := i < v

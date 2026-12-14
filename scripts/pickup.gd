@@ -56,7 +56,8 @@ func _physics_process(delta: float) -> void:
 		var pl: Player = Global.game.player
 		if pl != null and not pl.dead and pl.global_position.distance_to(global_position) < 36.0:
 			_on_body_entered(pl)
-	queue_redraw()
+	if Global.game.on_screen(global_position):   # оптимизация: за экраном не перерисовываем
+		queue_redraw()
 
 
 ## Нужен ли предмет игроку (полное здоровье — патч не подбираем).

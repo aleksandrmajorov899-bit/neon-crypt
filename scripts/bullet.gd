@@ -67,7 +67,9 @@ func _ready() -> void:
 	if lob:
 		set_deferred("monitoring", false)   # в полёте по дуге ни с чем не сталкивается
 	# Неоновый ореол вокруг пули
-	add_child(FX.make_glow(Color(color, 0.7), radius * (5.0 if explode_radius > 0.0 else 3.5)))
+	# Ореол только на «Высоком»: у сотен пуль отдельные спрайты сильно увеличивают число вызовов отрисовки
+	if Global.quality >= 2 or explode_radius > 0.0:
+		add_child(FX.make_glow(Color(color, 0.7), radius * (5.0 if explode_radius > 0.0 else 3.5)))
 
 
 func _physics_process(delta: float) -> void:

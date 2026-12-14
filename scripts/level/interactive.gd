@@ -48,7 +48,8 @@ class HackTerminal extends Node2D:
 				_hack()
 		else:
 			_progress = maxf(0.0, _progress - delta * 0.5)
-		queue_redraw()
+		if Global.game.on_screen(global_position):   # оптимизация: за экраном не перерисовываем
+			queue_redraw()
 
 	func _hack() -> void:
 		_done = true
@@ -118,7 +119,8 @@ class DataNode extends StaticBody2D:
 	func _process(delta: float) -> void:
 		_t += delta
 		_flash = maxf(0.0, _flash - delta * 5.0)
-		queue_redraw()
+		if Global.game.on_screen(global_position):   # оптимизация: за экраном не перерисовываем
+			queue_redraw()
 
 	func _draw() -> void:
 		var col := Color(0.4, 1.0, 0.9).lerp(Color.WHITE, _flash)
@@ -142,10 +144,11 @@ class RamStick extends Node2D:
 	func _process(delta: float) -> void:
 		_t += delta
 		_spark -= delta
-		if _spark <= 0.0:
+		if _spark <= 0.0 and Global.game.on_screen(global_position):
 			_spark = randf_range(0.4, 2.0)
 			FX.burst(global_position + Vector2(randf_range(-50, 50), 0), Color(0.7, 0.9, 1.0), 4, 140.0, 0.25, 2.0)
-		queue_redraw()
+		if Global.game.on_screen(global_position):   # оптимизация: за экраном не перерисовываем
+			queue_redraw()
 
 	func _draw() -> void:
 		var col := Color(0.3, 0.8, 0.5)

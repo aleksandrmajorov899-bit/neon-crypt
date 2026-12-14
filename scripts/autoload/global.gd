@@ -102,7 +102,7 @@ var damage_numbers := true   # цифры урона
 var button_scale := 1.0      # размер сенсорных кнопок 0.8..1.4
 var button_alpha := 0.85     # непрозрачность сенсорных кнопок
 var camera_zoom := 1.35      # масштаб камеры (больше — ближе)
-var fps_limit := 60          # 30 / 60 / 0 (без ограничения)
+var fps_limit := 0           # 30 / 60 / 0 (без ограничения — по частоте экрана)
 var aim_assist := true       # автоприцел на телефоне
 var story_seen := false      # предыстория уже показана
 var render_720 := false      # рендер в 720p и растяжение на экран (сильно экономит GPU телефона)
@@ -139,6 +139,12 @@ func _ready() -> void:
 	if OS.has_feature("web") and DisplayServer.is_touchscreen_available():
 		_setup_rotate_hint()
 	# Режим автотеста для разработчика: godot --path . -- --autotest
+	if "--profile" in OS.get_cmdline_user_args():
+		autotest = true
+		add_child(load("res://tests/profile.gd").new())
+	if "--stress" in OS.get_cmdline_user_args():
+		autotest = true
+		add_child(load("res://tests/stress.gd").new())
 	if "--gallery" in OS.get_cmdline_user_args():
 		autotest = true
 		add_child(load("res://tests/gallery.gd").new())

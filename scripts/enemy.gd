@@ -69,6 +69,8 @@ var _lunge_t := 0.0            # баг: рывок-укус
 var _lunge_dir := Vector2.ZERO
 var _fire_side := 1.0          # турель: какой ствол стреляет
 var _keys := 0                 # шифровальщик: ключи на орбите
+var _burst_left := 0           # турель: сколько выстрелов осталось в очереди
+var _burst_t := 0.0
 var _key_t := 0.0
 
 
@@ -189,10 +191,15 @@ func _physics_process(delta: float) -> void:
 	_fire_anim = maxf(0.0, _fire_anim - delta * 4.0)
 
 	# Урон касанием
+	_contact(player)
+	if Global.game.on_screen(global_position):
+		queue_redraw()
+
+
+func _contact(player: Player) -> void:
 	if player != null and contact_damage > 0 and not dead and not burrowed:
 		if global_position.distance_to(player.global_position) < radius + Player.RADIUS - 2.0:
 			player.take_damage(contact_damage, (player.global_position - global_position).normalized())
-	queue_redraw()
 
 
 ## «Мозг» врага: возвращает желаемую скорость. Это простой конечный автомат по типу врага.
@@ -366,18 +373,20 @@ func _ai(delta: float, player: Player) -> Vector2:
 				_wind = 0.0
 				_shoot_t = 2.4
 				if _can_see(player.global_position):
-					for i in 4:
-						get_tree().create_timer(i * 0.12, false).timeout.connect(func():
-							if not dead and is_instance_valid(self):
-								var p2 := _player()
-								if p2 != null:
-									_fire_side = -_fire_side
-									var d2 := (p2.global_position - global_position).normalized()
-									var b := _shoot(d2, 360.0, Color(1.0, 0.9, 0.3))
-									b.shape = "tracer"
-									b.radius = 3.5
-									b.position += d2.orthogonal() * _fire_side * radius * 0.35)
+					_burst_left = 4
+					_burst_t = 0.0
 					Sfx.play("smg")
+			# очередь: 4 трассера с интервалом 0.12 с (внутренний счётчик вместо таймеров)
+			if _burst_left > 0:
+				_burst_t -= delta
+				if _burst_t <= 0.0:
+					_burst_t = 0.12
+					_burst_left -= 1
+					_fire_side = -_fire_side
+					var b := _shoot(dir, 360.0, Color(1.0, 0.9, 0.3))
+					b.shape = "tracer"
+					b.radius = 3.5
+					b.position += dir.orthogonal() * _fire_side * radius * 0.35
 			return Vector2.ZERO
 
 		"phantom":
@@ -401,6 +410,7 @@ func _ai(delta: float, player: Player) -> Vector2:
 					target = target.clamp(room.rect.position + Vector2(40, 40), room.rect.end - Vector2(40, 40))
 				FX.burst(global_position, color, 12, 160.0, 0.3)
 				global_position = target
+				reset_physics_interpolation()
 				FX.burst(global_position, color, 12, 160.0, 0.3)
 				FX.flash(global_position, color, 60.0, 0.2)
 				Sfx.play("dash", 0.2)
@@ -456,7 +466,11 @@ func _ai(delta: float, player: Player) -> Vector2:
 				_tele_t = 1.1
 				FX.burst(global_position, Color(1.0, 0.2, 0.4), 6, 90.0, 0.25, 3.0)
 				FX.burst(global_position, Color(0.2, 0.9, 1.0), 6, 90.0, 0.25, 3.0)
-				global_position += dir * 70.0
+				# рывок только если по пути нет стены
+				var q := PhysicsRayQueryParameters2D.create(global_position, global_position + dir * 90.0, 1)
+				if get_world_2d().direct_space_state.intersect_ray(q).is_empty():
+					global_position += dir * 70.0
+					reset_physics_interpolation()
 			var jitter := Vector2(randf_range(-1, 1), randf_range(-1, 1)) * 0.6
 			return (dir + jitter).normalized() * speed
 	return Vector2.ZERO
@@ -652,12 +666,17 @@ func _draw() -> void:
 		var a := _t * 2.0
 		for i in 3:
 			draw_arc(Vector2.ZERO, radius * 1.65, a + i * TAU / 3.0, a + i * TAU / 3.0 + 1.3, 14, Color(1.0, 0.85, 0.3, 0.9), 3.0, true)
-		draw_colored_polygon(PackedVector2Array([Vector2(-6, -radius * 1.9), Vector2(0, -radius * 1.55), Vector2(6, -radius * 1.9), Vector2(3, -radius * 2.2), Vector2(0, -radius * 1.9), Vector2(-3, -radius * 2.2)]), Color(1.0, 0.85, 0.3))
+		# корона элиты: основание и три зубца (без самопересечений)
+		var cy := -radius * 1.75
+		draw_rect(Rect2(-7, cy, 14, 4), Color(1.0, 0.85, 0.3))
+		for zx: float in [-5.0, 0.0, 5.0]:
+			draw_colored_polygon(PackedVector2Array([Vector2(zx - 2.5, cy), Vector2(zx, cy - 6.0), Vector2(zx + 2.5, cy)]), Color(1.0, 0.85, 0.3))
 	if eshield > 0.0:
 		var pts := PackedVector2Array()
-		for i in 7:
+		for i in 6:
 			pts.append(Vector2.from_angle(i * TAU / 6.0 + _t) * radius * 1.4)
 		draw_colored_polygon(pts, Color(0.3, 1.0, 0.5, 0.1))
+		pts.append(pts[0])
 		draw_polyline(pts, Color(0.3, 1.0, 0.5, 0.85), 2.5, true)
 
 	match kind:

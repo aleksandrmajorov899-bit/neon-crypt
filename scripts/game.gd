@@ -17,6 +17,11 @@ var game_over := false
 var enemies: Array = []   # кэш врагов: обновляется 1 раз за кадр физики (оптимизация)
 var fx_add: Node2D        # единый рисовальщик искр, вспышек, колец (см. fx.gd)
 var fx_text: Node2D       # единый рисовальщик всплывающего текста
+var view_rect := Rect2()  # видимая область мира (обновляется каждый кадр)
+
+
+func on_screen(p: Vector2) -> bool:
+	return view_rect.has_point(p)
 
 var _shake := 0.0
 var _flash := 0.0
@@ -157,6 +162,7 @@ func build_floor() -> void:
 		r.entered.connect(_on_room_entered)
 
 	player.global_position = rooms[0].rect.get_center()
+	player.reset_physics_interpolation()   # перенос — не «пролёт» через всю карту
 	camera.reset_smoothing()
 	hud.cinematic("СЕКТОР %d" % Global.floor_num, Global.floor_name().to_upper(), pal["edge"], 1.4)
 
@@ -322,7 +328,12 @@ func _process(delta: float) -> void:
 	# Тряска камеры: случайное смещение, которое быстро затухает
 	var real_delta := delta / maxf(Engine.time_scale, 0.01)
 	_shake = move_toward(_shake, 0.0, real_delta * 40.0)
-	camera.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake
+	# Плавная тряска: синусоиды вместо случайных скачков каждый кадр
+	var st := Time.get_ticks_msec() * 0.001
+	camera.offset = Vector2(sin(st * 47.0) + sin(st * 29.0) * 0.5, cos(st * 41.0) + cos(st * 23.0) * 0.5) * _shake * 0.67
+	# Видимая область мира (для оптимизации: за её пределами не перерисовываем объекты)
+	var inv := get_viewport().get_canvas_transform().affine_inverse()
+	view_rect = Rect2(inv * Vector2.ZERO, get_viewport().get_visible_rect().size / get_viewport().get_canvas_transform().get_scale()).grow(120.0)
 	_flash = move_toward(_flash, 0.0, real_delta * 2.5)
 	_post.set_shader_parameter("flash_color", Color(1.0, 0.1, 0.2, _flash * 0.45))
 	# Оптимизация: полноэкранная пост-обработка копирует весь экран — на «Среднем» и «Низком»

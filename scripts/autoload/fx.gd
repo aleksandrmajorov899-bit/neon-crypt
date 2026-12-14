@@ -73,7 +73,7 @@ func burst(pos: Vector2, color: Color, amount := 12, speed := 220.0, lifetime :=
 	var r := _add_renderer()
 	if r == null:
 		return
-	var mult: float = [0.35, 0.7, 1.0][Global.quality]
+	var mult: float = [0.35, 0.7, 1.0][clampi(Global.quality, 0, 2)]
 	r.add_sparks(pos, color, maxi(2, int(amount * mult)), speed, lifetime, size)
 
 
