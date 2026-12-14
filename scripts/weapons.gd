@@ -21,8 +21,8 @@ const DATA := {
 		"color": Color(1.0, 1.0, 0.35), "sfx": "smg", "shake": 0.6, "length": 14.0,
 	},
 	"laser": {
-		"name": "Трассировщик", "kind": "laser", "cost": 5, "cooldown": 0.5,
-		"damage": 10.0, "color": Color(1.0, 0.25, 0.9), "sfx": "laser", "shake": 2.0, "length": 18.0,
+		"name": "Трассировщик", "kind": "laser", "cost": 7, "cooldown": 0.62,
+		"damage": 8.0, "color": Color(1.0, 0.25, 0.9), "sfx": "laser", "shake": 2.0, "length": 18.0,
 	},
 	"blade": {
 		"name": "Дефрагментатор", "kind": "melee", "cost": 0, "cooldown": 0.36,

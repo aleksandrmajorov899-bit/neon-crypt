@@ -6,6 +6,7 @@ shader_type canvas_item;
 uniform vec4 base_color : source_color = vec4(0.02, 0.04, 0.08, 1.0);
 uniform vec4 grid_color : source_color = vec4(0.1, 0.3, 0.55, 1.0);
 uniform vec4 pulse_color : source_color = vec4(0.3, 0.9, 1.0, 1.0);
+uniform bool detail = true;   // false — облегчённый пол для слабых устройств
 
 varying vec2 world;
 
@@ -39,10 +40,13 @@ void fragment() {
 	float pulse = trace_h * pow(smoothstep(0.75, 1.0, ph), 3.0) * step(0.55, hash(vec2(row, 9.0)))
 		+ trace_v * pow(smoothstep(0.75, 1.0, pv), 3.0) * step(0.55, hash(vec2(col, 11.0)));
 
-	// Мигающие ячейки
-	vec2 cell = floor(world / 32.0);
-	float h = hash(cell);
-	float lit = step(0.965, h) * (0.5 + 0.5 * sin(TIME * (1.0 + h * 3.0) + h * 40.0));
+	// Мигающие ячейки (только в детальном режиме)
+	float lit = 0.0;
+	if (detail) {
+		vec2 cell = floor(world / 32.0);
+		float h = hash(cell);
+		lit = step(0.965, h) * (0.5 + 0.5 * sin(TIME * (1.0 + h * 3.0) + h * 40.0));
+	}
 
 	vec3 c = base_color.rgb;
 	c += grid_color.rgb * line * 0.35;

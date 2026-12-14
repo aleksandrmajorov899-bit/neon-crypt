@@ -25,6 +25,7 @@ var _subtitle: Label
 var _cine_tween: Tween
 var _overlay: Control = null
 var _overlay_kind := ""
+var _shown_score := 0
 
 
 func _ready() -> void:
@@ -154,7 +155,13 @@ func _process(_delta: float) -> void:
 		_floor_label.text = "СЕКТОР %d · %s · БЕСКОНЕЧНЫЙ РЕЖИМ" % [Global.floor_num, Global.floor_name()]
 	else:
 		_floor_label.text = "СЕКТОР %d/%d · %s" % [Global.floor_num, Global.FLOOR_COUNT, Global.floor_name()]
-	_score_label.text = "Очки: %d   ·   Данные: %d" % [Global.score, Global.data]
+	# «Крутящийся» счётчик: показанное значение плавно догоняет настоящее
+	if _shown_score < Global.score:
+		_shown_score = mini(Global.score, _shown_score + maxi(1, int((Global.score - _shown_score) * 0.15)))
+		_score_label.modulate = Color(1.3, 1.2, 0.6)
+	else:
+		_score_label.modulate = _score_label.modulate.lerp(Color.WHITE, 0.1)
+	_score_label.text = "Очки: %d   ·   Данные: %d" % [_shown_score, Global.data]
 	if Global.show_fps:
 		_score_label.text += "   ·   FPS %d" % Engine.get_frames_per_second()
 	_stats.queue_redraw()
@@ -245,7 +252,37 @@ func show_pause() -> void:
 	_make_overlay("pause", "ПАУЗА", UiKit.CYAN, [
 		"Сектор %d: %s" % [Global.floor_num, Global.floor_name()],
 		"Очки: %d   Уничтожено вирусов: %d" % [Global.score, Global.kills],
-	], [["Продолжить", _resume], ["Настройки", _open_settings], ["Заново", _restart], ["В меню", _to_menu]])
+	], [["Продолжить", _resume], ["Сборка", _open_build], ["Настройки", _open_settings], ["Заново", _restart], ["В меню", _to_menu]])
+
+
+## Экран «Сборка»: все перки, оружие с характеристиками и итоговые множители.
+func _open_build() -> void:
+	if _overlay != null:
+		_overlay.visible = false
+	var bg := ColorRect.new()
+	bg.color = Color(0.0, 0.0, 0.03, 0.95)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(bg)
+	var view := BuildView.new()
+	view.player = player
+	view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.add_child(view)
+	var back := UiKit.button("Назад")
+	back.anchor_left = 0.5
+	back.anchor_right = 0.5
+	back.anchor_top = 1.0
+	back.anchor_bottom = 1.0
+	back.offset_left = -170
+	back.offset_right = 170
+	back.offset_top = -86
+	back.offset_bottom = -20
+	back.pressed.connect(func():
+		bg.queue_free()
+		if _overlay != null:
+			_overlay.visible = true)
+	bg.add_child(back)
 
 
 ## Настройки прямо во время игры (игра остаётся на паузе).
@@ -334,7 +371,11 @@ func show_perks(options: Array, on_pick: Callable) -> void:
 		var col: Color = d["color"]
 		var lvl := game.player.perk(id)
 		var b := UiKit.button("%s\n\n%s%s" % [d["name"], d["desc"], ("\n\nуровень %d → %d" % [lvl, lvl + 1]) if lvl > 0 else ""], 22)
-		b.custom_minimum_size = Vector2(320, 230)
+		b.custom_minimum_size = Vector2(320, 250)
+		b.text = "\n\n" + b.text
+		var icon_id: String = id
+		var icon_col: Color = col
+		b.draw.connect(func(): Icons.draw(b, icon_id, Vector2(b.size.x / 2, 46), 18.0, icon_col))
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		var st: StyleBoxFlat = b.get_theme_stylebox("normal").duplicate()
 		st.border_color = col
@@ -513,6 +554,8 @@ class StatsPanel extends Control:
 			return
 		# Подложка-панель со скосом
 		var bg := PackedVector2Array([Vector2(-12, -8), Vector2(330, -8), Vector2(306, 166), Vector2(-12, 166)])
+		if not player.perks.is_empty():
+			bg = PackedVector2Array([Vector2(-12, -8), Vector2(330, -8), Vector2(306, 212), Vector2(-12, 212)])
 		draw_colored_polygon(bg, Color(0.0, 0.02, 0.05, 0.55))
 		draw_polyline(PackedVector2Array([Vector2(330, -8), Vector2(306, 166), Vector2(-12, 166)]), Color(0.3, 0.9, 1.0, 0.35), 1.5)
 		var low := player.hp <= 2 and int(_t * 4.0) % 2 == 0
@@ -533,6 +576,18 @@ class StatsPanel extends Control:
 			draw_string(FX.font, Vector2(x + 8, 128), ("%d энергии" % cost) if cost > 0 else "бесконечно", HORIZONTAL_ALIGNMENT_LEFT, 136, 12, Color(col, 0.75))
 			if active:
 				draw_rect(Rect2(x, 90, 4, 44), col)
+		# Полоска иконок перков (под панелью): иконка + уровень
+		var i := 0
+		for id in player.perks:
+			var d: Dictionary = Perks.DATA.get(id, {})
+			var pc: Color = d.get("color", Color.WHITE)
+			var cell := Rect2(Vector2(i * 34, 176), Vector2(30, 30))
+			draw_rect(cell, Color(0, 0, 0, 0.55))
+			draw_rect(cell, Color(pc, 0.8), false, 1.5)
+			Icons.draw(self, id, cell.get_center(), 9.0, pc)
+			if int(player.perks[id]) > 1:
+				draw_string(FX.font, cell.position + Vector2(20, 29), str(player.perks[id]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
+			i += 1
 		# Заряд ультимейта «Сканер»
 		var uk := player.ult / 100.0
 		var ucol := Color(0.6, 1.0, 1.0) if uk < 1.0 else Color.WHITE.lerp(Color(0.6, 1.0, 1.0), 0.5 + 0.5 * sin(_t * 8.0))
@@ -596,6 +651,54 @@ class ComboView extends Control:
 		draw_string(FX.font, Vector2(0, 54), "КОМБО %d" % Global.combo, HORIZONTAL_ALIGNMENT_RIGHT, size.x, 16, Color(col, 0.85))
 		var k := clampf(Global.combo_t / Global.COMBO_TIME, 0.0, 1.0)
 		draw_rect(Rect2(size.x - 140, 62, 140 * k, 4), col)
+
+
+## Содержимое экрана «Сборка».
+class BuildView extends Control:
+	var player: Player
+
+	func _draw() -> void:
+		var s := size
+		draw_string(FX.font, Vector2(0, 54), "СБОРКА", HORIZONTAL_ALIGNMENT_CENTER, s.x, 40, UiKit.CYAN)
+		var h: Dictionary = Global.HEROES[Global.hero]
+		draw_string(FX.font, Vector2(0, 86), "%s · сложность: %s" % [h["name"], Global.DIFFICULTY_NAMES[Global.difficulty]], HORIZONTAL_ALIGNMENT_CENTER, s.x, 18, Color(1, 1, 1, 0.6))
+		# Левая колонка — перки
+		var x0 := s.x * 0.06
+		var y := 130.0
+		draw_string(FX.font, Vector2(x0, y), "ПЕРКИ", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.85, 0.3))
+		y += 14
+		if player.perks.is_empty():
+			draw_string(FX.font, Vector2(x0, y + 30), "пока нет — зачищай комнаты", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 1, 1, 0.5))
+		for id in player.perks:
+			var d: Dictionary = Perks.DATA.get(id, {})
+			var pc: Color = d.get("color", Color.WHITE)
+			Icons.draw(self, id, Vector2(x0 + 18, y + 22), 12.0, pc)
+			draw_string(FX.font, Vector2(x0 + 44, y + 20), "%s  ур. %d" % [d.get("name", id), int(player.perks[id])], HORIZONTAL_ALIGNMENT_LEFT, -1, 17, pc)
+			draw_string(FX.font, Vector2(x0 + 44, y + 38), d.get("desc", ""), HORIZONTAL_ALIGNMENT_LEFT, s.x * 0.45, 13, Color(1, 1, 1, 0.6))
+			y += 48
+		# Правая колонка — оружие и итоговые множители
+		var x1 := s.x * 0.56
+		y = 130.0
+		draw_string(FX.font, Vector2(x1, y), "ОРУЖИЕ", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.85, 0.3))
+		y += 30
+		for id in player.weapons:
+			var w: Dictionary = Weapons.DATA[id]
+			var wc: Color = w["color"]
+			var dmg := float(w.get("damage", 0)) * player.damage_mult()
+			var cd := float(w["cooldown"]) * pow(0.8, player.perk("rapid"))
+			draw_string(FX.font, Vector2(x1, y), w["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 18, wc)
+			draw_string(FX.font, Vector2(x1, y + 20), "урон %.1f · %.1f выстр/с · энергия %d" % [dmg, 1.0 / cd, int(w["cost"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1, 1, 1, 0.7))
+			y += 52
+		y += 10
+		draw_string(FX.font, Vector2(x1, y), "ИТОГО", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.85, 0.3))
+		var lines := [
+			"Урон: x%.2f" % player.damage_mult(),
+			"Скорострельность: x%.2f" % (1.0 / pow(0.8, player.perk("rapid"))),
+			"Скорость: x%.2f" % (player.speed_mult * (1.0 + 0.15 * player.perk("speed"))),
+			"HP %d · щит %d · энергия %d" % [player.max_hp, player.max_shield, player.max_energy],
+		]
+		for i in lines.size():
+			draw_string(FX.font, Vector2(x1, y + 28 + i * 24), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.85, 0.95, 1.0))
 
 
 ## Мини-карта: показывает посещённые комнаты и соседние с ними.

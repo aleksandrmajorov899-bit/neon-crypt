@@ -13,6 +13,11 @@ var _decor: Array = []   # [Rect2, тип]
 var _floor_mat: ShaderMaterial
 
 
+func set_detail(on: bool) -> void:
+	if _floor_mat != null:
+		_floor_mat.set_shader_parameter("detail", on)
+
+
 func set_pulse_color(c: Color) -> void:
 	_floor_mat.set_shader_parameter("pulse_color", c)
 
@@ -27,6 +32,7 @@ func _ready() -> void:
 	mat.set_shader_parameter("base_color", palette["floor"])
 	mat.set_shader_parameter("grid_color", palette["grid"])
 	mat.set_shader_parameter("pulse_color", palette["edge"])
+	mat.set_shader_parameter("detail", Global.quality >= 2)
 	floor_node.material = mat
 	add_child(floor_node)
 	_floor_mat = mat

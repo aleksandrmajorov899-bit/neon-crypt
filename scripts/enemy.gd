@@ -78,7 +78,7 @@ func _ready() -> void:
 ## Характеристики из таблицы; с каждым сектором враги на 35% живучее.
 func _init_stats() -> void:
 	var d: Dictionary = TYPES[kind]
-	var mult := 1.0 + 0.35 * (Global.floor_num - 1)
+	var mult := (1.0 + 0.35 * (Global.floor_num - 1)) * Global.diff("hp")
 	max_hp = d["hp"] * mult
 	hp = max_hp
 	speed = d["speed"]
@@ -108,6 +108,8 @@ func _physics_process(delta: float) -> void:
 	if dead:
 		return
 	_t += delta
+	# Сложность: дополнительно ускоряем таймер стрельбы (на лёгкой — замедляем)
+	_shoot_t -= delta * (Global.diff("fire") - 1.0)
 	_flash = maxf(0.0, _flash - delta * 5.0)
 	_pop = maxf(0.0, _pop - delta * 6.0)
 	if kind == "worm" and (_trail.is_empty() or _trail[0].distance_to(global_position) > 6.0):
@@ -270,7 +272,7 @@ func _can_see(to: Vector2) -> bool:
 
 
 func _shoot(dir: Vector2, spd: float, col := Color(1.0, 0.35, 0.3)) -> void:
-	var b := Bullet.new().setup(global_position + dir * (radius + 4.0), dir * spd, 1.0, col, 6.0, false)
+	var b := Bullet.new().setup(global_position + dir * (radius + 4.0), dir * spd * Global.diff("bullet"), 1.0, col, 6.0, false)
 	Global.game.entities.add_child(b)
 
 
@@ -329,10 +331,13 @@ func _die() -> void:
 
 ## Выпадение предметов: пакет энергии или патч здоровья.
 func _drop() -> void:
+	# Фрагменты данных (валюта магазина): за элиту больше
+	for i in (3 if elite else 1) + randi() % 2:
+		_spawn_pickup("data", 1 + score_value / 25)
 	var r := randf()
-	if r < 0.45:
+	if r < 0.4:
 		_spawn_pickup("energy", randi_range(8, 14))
-	elif r < 0.51:
+	elif r < 0.4 + 0.06 * Global.diff("heal"):
 		_spawn_pickup("health", 1)
 
 
@@ -340,7 +345,7 @@ func _spawn_pickup(pickup_kind: String, value: int) -> void:
 	var p := Pickup.new()
 	p.kind = pickup_kind
 	p.value = value
-	p.position = global_position
+	p.position = global_position + Vector2(randf_range(-14, 14), randf_range(-14, 14))
 	# Добавляем отложенно: сейчас может идти обработка физики
 	Global.game.entities.call_deferred("add_child", p)
 

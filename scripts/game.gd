@@ -21,6 +21,7 @@ var fx_text: Node2D       # единый рисовальщик всплываю
 var _shake := 0.0
 var _flash := 0.0
 var _post: ShaderMaterial
+var _post_rect: ColorRect
 var _void_mat: ShaderMaterial
 var _void_layer: CanvasLayer
 var _bloom: Bloom = null
@@ -85,7 +86,8 @@ func _ready() -> void:
 	var post_layer := CanvasLayer.new()
 	post_layer.layer = 2
 	add_child(post_layer)
-	var post_rect := ColorRect.new()
+	_post_rect = ColorRect.new()
+	var post_rect := _post_rect
 	post_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	post_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_post = ShaderMaterial.new()
@@ -251,6 +253,9 @@ func apply_settings() -> void:
 		_bloom = null
 	_dark.visible = q >= 1
 	_void_layer.visible = q >= 1
+	for view in level_root.get_children():
+		if view is LevelView:
+			view.set_detail(q >= 2)
 	_post.set_shader_parameter("scanlines", 0.06 if q >= 1 else 0.0)
 	player.set_quality(q)
 	camera.zoom = Vector2.ONE * Global.camera_zoom
@@ -310,6 +315,9 @@ func _process(delta: float) -> void:
 	camera.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake
 	_flash = move_toward(_flash, 0.0, real_delta * 2.5)
 	_post.set_shader_parameter("flash_color", Color(1.0, 0.1, 0.2, _flash * 0.45))
+	# Оптимизация: полноэкранная пост-обработка копирует весь экран — на «Среднем» и «Низком»
+	# включаем её только на время вспышки урона или ударной волны
+	_post_rect.visible = Global.quality == 2 or _flash > 0.01 or not _waves.is_empty()
 	_post.set_shader_parameter("aberration", _flash * 0.012 + _shake * 0.0004)
 	_void_mat.set_shader_parameter("cam", camera.get_screen_center_position())
 	_update_waves(real_delta)

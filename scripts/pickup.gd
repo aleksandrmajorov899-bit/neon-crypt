@@ -31,7 +31,7 @@ func _ready() -> void:
 	if kind == "portal":
 		FX.ring(global_position, 120.0, Color(0.4, 1.0, 0.8), 0.6)
 	# Свечение предмета
-	var glow_col := {"energy": Color(0.3, 0.6, 1.0, 0.6), "health": Color(1.0, 0.3, 0.4, 0.6),
+	var glow_col := {"energy": Color(0.3, 0.6, 1.0, 0.6), "health": Color(1.0, 0.3, 0.4, 0.6), "data": Color(0.4, 1.0, 0.9, 0.5),
 		"portal": Color(0.4, 1.0, 0.8, 0.8)}
 	if kind == "weapon":
 		var w: Dictionary = Weapons.DATA[weapon_id]
@@ -42,11 +42,12 @@ func _ready() -> void:
 
 func _physics_process(delta: float) -> void:
 	_t += delta
-	if kind == "energy" or kind == "health":
+	if kind == "energy" or kind == "health" or kind == "data":
 		var p: Player = Global.game.player
 		if p != null and not p.dead and _wanted(p):
 			var d := global_position.distance_to(p.global_position)
-			if d < 130.0:   # магнит
+			var magnet := 260.0 if kind == "data" else 130.0
+			if d < magnet:   # магнит
 				global_position = global_position.move_toward(p.global_position, 460.0 * delta)
 			if d < 22.0:
 				_collect(p)
@@ -95,6 +96,10 @@ func _collect(p: Player) -> void:
 		p.add_energy(value)
 		Sfx.play("pickup", 0.15)
 		FX.burst(global_position, Color(0.3, 0.6, 1.0), 6, 100.0, 0.25)
+	elif kind == "data":
+		Global.add_data(value)
+		Sfx.play("pickup", 0.3)
+		FX.burst(global_position, Color(0.4, 1.0, 0.9), 4, 90.0, 0.2, 2.0)
 	elif kind == "health":
 		p.heal(value)
 		Sfx.play("pickup")
@@ -126,6 +131,13 @@ func _draw() -> void:
 				pts.append(Vector2.from_angle(_t * 2.0 + i * TAU / 6.0) * 7.0)
 			draw_circle(Vector2.ZERO, 12.0, Color(0.3, 0.6, 1.0, 0.15))
 			draw_colored_polygon(pts, Color(0.35, 0.65, 1.0))
+		"data":
+			# кристалл-фрагмент данных
+			var a := _t * 3.0
+			var dpts := PackedVector2Array([Vector2(0, -8).rotated(a * 0.3), Vector2(5, 0).rotated(a * 0.3), Vector2(0, 8).rotated(a * 0.3), Vector2(-5, 0).rotated(a * 0.3)])
+			draw_colored_polygon(dpts, Color(0.4, 1.0, 0.9))
+			dpts.append(dpts[0])
+			draw_polyline(dpts, Color.WHITE, 1.5, true)
 		"health":
 			draw_circle(bob, 15.0, Color(1.0, 0.3, 0.35, 0.15))
 			draw_rect(Rect2(bob + Vector2(-9, -3), Vector2(18, 6)), Color(1.0, 0.35, 0.4))

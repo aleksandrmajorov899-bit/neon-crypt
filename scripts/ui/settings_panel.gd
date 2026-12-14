@@ -43,6 +43,7 @@ func _ready() -> void:
 
 	_section("ГРАФИКА")
 	_quality_row()
+	_toggle("Экономия: рендер в 720p (сильно повышает FPS)", "render_720")
 	_toggle("Ударные волны (искажение экрана)", "shockwaves_on")
 	_slider("Тряска экрана", "shake_scale", 0.0, 1.5)
 	_toggle("Цифры урона", "damage_numbers")

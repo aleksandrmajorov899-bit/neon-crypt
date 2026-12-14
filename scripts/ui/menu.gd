@@ -74,7 +74,7 @@ func _ready() -> void:
 	var rec := "Рекорд: %d    Лучший сектор: %d/%d    Побед: %d" % [Global.best_score, Global.best_floor, Global.FLOOR_COUNT, Global.wins]
 	_main_box.add_child(UiKit.label(rec, 20, Color(1, 1, 1, 0.6)))
 
-	var ver := UiKit.label("v1.4 · Godot 4", 14, Color(1, 1, 1, 0.35))
+	var ver := UiKit.label("v1.5 · Godot 4", 14, Color(1, 1, 1, 0.35))
 	ver.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	ver.offset_left = -200
 	ver.offset_top = -30
@@ -106,6 +106,27 @@ func _show_heroes() -> void:
 	var bg := _panel_bg()
 	var box: VBoxContainer = bg.get_meta("box")
 	box.add_child(UiKit.label("ВЫБЕРИ АНТИВИРУС", 46, UiKit.CYAN, 10))
+	# Сложность
+	var drow := HBoxContainer.new()
+	drow.alignment = BoxContainer.ALIGNMENT_CENTER
+	drow.add_theme_constant_override("separation", 12)
+	drow.add_child(UiKit.label("Сложность:", 22, Color(1, 1, 1, 0.8)))
+	var dbtns: Array = []
+	for i in 3:
+		var db := Button.new()
+		db.text = Global.DIFFICULTY_NAMES[i]
+		db.toggle_mode = true
+		db.button_pressed = Global.difficulty == i
+		db.custom_minimum_size = Vector2(170, 46)
+		db.add_theme_font_size_override("font_size", 20)
+		db.pressed.connect(func():
+			Global.difficulty = i
+			Global.save_game()
+			for x in dbtns:
+				x.button_pressed = x == db)
+		drow.add_child(db)
+		dbtns.append(db)
+	box.add_child(drow)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 22)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER

@@ -161,6 +161,8 @@ func _next_pattern() -> void:
 
 ## Босс ничего не роняет — за него дают награду при зачистке комнаты.
 func _drop() -> void:
+	for i in 12:
+		_spawn_pickup("data", 3)
 	FX.ring(global_position, 260.0, Color(1, 1, 1), 0.9)
 	FX.burst(global_position, color, 60, 520.0, 1.0, 5.0)
 	FX.shake(22.0)

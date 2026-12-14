@@ -11,7 +11,7 @@ const FLOOR_NAMES := ["Загрузочный сектор", "Системный
 const HEROES := {
 	"neon":    {"name": "NEON-1",      "desc": "Сбалансированный прототип", "hp": 6, "shield": 4, "energy": 200, "speed": 1.0,
 		"weapon": "ping", "color": Color(0.25, 0.95, 1.0), "perk": ""},
-	"scanner": {"name": "СКАНЕР",      "desc": "Хрупкий, много энергии, лазер\nи быстрый ультимейт", "hp": 4, "shield": 3, "energy": 320, "speed": 1.08,
+	"scanner": {"name": "СКАНЕР",      "desc": "Хрупкий, много энергии, лазер\nи быстрый ультимейт", "hp": 4, "shield": 3, "energy": 260, "speed": 1.05,
 		"weapon": "laser", "color": Color(0.85, 1.0, 0.3), "perk": "ult"},
 	"wall":    {"name": "БРАНДМАУЭР",  "desc": "Танк: много HP и щита,\nмедленнее, дробовик", "hp": 9, "shield": 6, "energy": 160, "speed": 0.85,
 		"weapon": "shotgun", "color": Color(1.0, 0.6, 0.2), "perk": ""},
@@ -73,10 +73,23 @@ var camera_zoom := 1.2       # масштаб камеры (больше — б�
 var fps_limit := 60          # 30 / 60 / 0 (без ограничения)
 var aim_assist := true       # автоприцел на телефоне
 var story_seen := false      # предыстория уже показана
+var render_720 := false      # рендер в 720p и растяжение на экран (сильно экономит GPU телефона)
+var difficulty := 1          # 0 — лёгкая, 1 — нормальная, 2 — хардкор
 
 const SETTING_KEYS := ["vibration", "music_volume", "sfx_volume", "quality", "fixed_joystick", "show_fps",
 	"shake_scale", "shockwaves_on", "damage_numbers", "button_scale", "button_alpha", "camera_zoom",
-	"fps_limit", "aim_assist", "story_seen"]
+	"fps_limit", "aim_assist", "story_seen", "render_720", "difficulty"]
+const DIFFICULTY_NAMES := ["Лёгкая", "Нормальная", "Хардкор"]
+# множители сложности: здоровье врагов, скорострельность, скорость пуль, шанс лечения, очки
+const DIFF := [
+	{"hp": 0.75, "fire": 0.85, "bullet": 0.9, "heal": 1.5, "score": 0.75},
+	{"hp": 1.0, "fire": 1.0, "bullet": 1.0, "heal": 1.0, "score": 1.0},
+	{"hp": 1.45, "fire": 1.25, "bullet": 1.15, "heal": 0.55, "score": 1.6},
+]
+
+
+func diff(key: String) -> float:
+	return DIFF[difficulty][key]
 const QUALITY_NAMES := ["Низкое", "Среднее", "Высокое"]
 var hitstop_until := 0     # до какого момента (мс) длится стоп-кадр
 var autotest := false  # режим автотеста — ничего не сохраняем
@@ -88,11 +101,15 @@ func _ready() -> void:
 	# На телефоне и в браузере по умолчанию — среднее качество
 	if OS.has_feature("mobile") or OS.has_feature("web"):
 		quality = 1
+		render_720 = true
 	load_save()
 	apply_settings()
 	if OS.has_feature("web") and DisplayServer.is_touchscreen_available():
 		_setup_rotate_hint()
 	# Режим автотеста для разработчика: godot --path . -- --autotest
+	if "--uishots3" in OS.get_cmdline_user_args():
+		autotest = true
+		add_child(load("res://tests/ui_shots3.gd").new())
 	if "--uishots2" in OS.get_cmdline_user_args():
 		autotest = true
 		add_child(load("res://tests/ui_shots2.gd").new())
@@ -220,6 +237,13 @@ func add_score(value: int) -> void:
 
 
 ## Множитель очков за серию: каждые 5 убийств подряд +1 (максимум x5).
+## Фрагменты данных — валюта магазина. Подбираются с пола.
+func add_data(v: int) -> void:
+	data += v
+	if data >= 60:
+		unlock("rich")
+
+
 func combo_mult() -> int:
 	return mini(5, 1 + combo / 5)
 
@@ -227,13 +251,13 @@ func combo_mult() -> int:
 ## Убийство врага: серия, множитель, очки.
 func add_kill(base_score: int, pos: Vector2) -> void:
 	kills += 1
-	data += 1 + base_score / 30
 	unlock("first_kill")
-	if data >= 60:
-		unlock("rich")
 	combo += 1
 	combo_t = COMBO_TIME
-	score += base_score * combo_mult()
+	var gained := int(base_score * combo_mult() * diff("score"))
+	score += gained
+	# Понятные очки: над врагом всплывает «+N» (и множитель комбо, если он есть)
+	FX.popup(pos + Vector2(0, -28), ("+%d" % gained) + ((" x%d" % combo_mult()) if combo_mult() > 1 else ""), Color(1.0, 0.85, 0.3), 17)
 	if stats.has("max_combo"):
 		stats["max_combo"] = maxi(stats["max_combo"], combo)
 	if combo >= 20:
@@ -357,6 +381,8 @@ func load_save() -> void:
 ## Применить настройки сразу (в меню и прямо во время игры).
 func apply_settings() -> void:
 	Engine.max_fps = fps_limit
+	# 720p: мир рисуется в базовом разрешении 1280x720 и растягивается — пикселей в 2-3 раза меньше
+	get_tree().root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT if render_720 else Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	apply_audio()
 	if game != null and is_instance_valid(game):
 		game.apply_settings()
