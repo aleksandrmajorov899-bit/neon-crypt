@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>$GODOT_PROJECT_NAME</title>
+<style>
+html, body, #canvas { margin: 0; padding: 0; border: 0; }
+body { color: #cfefff; background: #03040a; overflow: hidden; touch-action: none; font-family: "Trebuchet MS", Arial, sans-serif; }
+#canvas { display: block; }
+#canvas:focus { outline: none; }
+#status {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at center, #071526 0%, #03040a 70%);
+  background-image: linear-gradient(rgba(40,120,200,0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(40,120,200,0.08) 1px, transparent 1px);
+  background-size: 48px 48px; background-color: #03040a;
+}
+#logo { font-size: min(11vw, 84px); font-weight: 900; letter-spacing: 0.04em; color: #e0ffff;
+  text-shadow: 0 0 12px #33f2ff, 0 0 32px #33f2ff88; margin-bottom: 6px; }
+#tag { color: #9fc3ff; font-size: min(4vw, 20px); margin-bottom: 36px; }
+#bar { width: min(70vw, 520px); height: 10px; border: 1px solid #33f2ff88; background: #000a; }
+#fill { height: 100%; width: 0%; background: #33f2ff; box-shadow: 0 0 12px #33f2ff; transition: width 0.2s; }
+#pct { margin-top: 8px; font-size: 14px; color: #7fdfff; }
+#story { margin-top: 30px; min-height: 3em; max-width: 80vw; text-align: center; color: #ff7a9a; font-size: min(4vw, 18px);
+  font-family: "Courier New", monospace; transition: opacity 0.5s; }
+#notice { margin-top: 20px; color: #ff6b6b; white-space: pre-line; }
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<canvas id="canvas">Ваш браузер не поддерживает canvas.</canvas>
+<noscript>Включите JavaScript, чтобы играть.</noscript>
+<div id="status">
+  <div id="logo">NEON CRYPT</div>
+  <div id="tag">антивирус против цифровой заразы</div>
+  <div id="bar"><div id="fill"></div></div>
+  <div id="pct">загрузка системы... 0%</div>
+  <div id="story"></div>
+  <div id="notice"></div>
+</div>
+<script src="$GODOT_URL"></script>
+<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+const engine = new Engine(GODOT_CONFIG);
+(function () {
+  // Фразы предыстории, пока скачивается игра
+  const lines = [
+    "> 2049. Лаборатория цифровой безопасности...",
+    "> обнаружено проникновение: ROT.exe",
+    "> вирус переписывает файлы: 12% ... 37% ... 64%",
+    "> антивирусы удалены: 4 из 5",
+    "> найден последний чистый блок памяти",
+    "> запуск экспериментального антивируса...",
+  ];
+  const story = document.getElementById('story');
+  let li = 0;
+  function nextLine() { story.style.opacity = 0; setTimeout(() => { story.textContent = lines[li % lines.length]; story.style.opacity = 1; li++; }, 300); }
+  nextLine();
+  const timer = setInterval(nextLine, 2600);
+
+  const status = document.getElementById('status');
+  const fill = document.getElementById('fill');
+  const pct = document.getElementById('pct');
+  const notice = document.getElementById('notice');
+  const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
+  if (missing.length !== 0) {
+    notice.textContent = "Браузер не поддерживает нужные функции:\n" + missing.join("\n");
+    return;
+  }
+  engine.startGame({
+    onProgress: function (current, total) {
+      if (current > 0 && total > 0) {
+        const p = Math.floor(current / total * 100);
+        fill.style.width = p + "%";
+        pct.textContent = "загрузка системы... " + p + "%";
+      }
+    },
+  }).then(() => {
+    clearInterval(timer);
+    status.style.transition = "opacity 0.5s";
+    status.style.opacity = 0;
+    setTimeout(() => status.remove(), 500);
+  }, (err) => {
+    notice.textContent = "Ошибка запуска: " + err;
+  });
+}());
+</script>
+</body>
+</html>

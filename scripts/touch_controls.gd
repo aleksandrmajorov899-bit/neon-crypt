@@ -5,7 +5,7 @@ extends CanvasLayer
 ## Справа — кнопки ОГОНЬ, РЫВОК и СМЕНА/ВЗЯТЬ.
 ## Поддерживается мультитач: каждый палец отслеживается по его индексу.
 
-const JOY_RADIUS := 90.0
+const JOY_BASE := 90.0
 
 var move_vector := Vector2.ZERO
 var fire_held := false
@@ -28,6 +28,10 @@ func _ready() -> void:
 
 
 ## Было ли нажатие кнопки (сбрасывается после чтения).
+func _joy_r() -> float:
+	return JOY_BASE * Global.button_scale
+
+
 func consume(button: String) -> bool:
 	if _pending.get(button, false):
 		_pending[button] = false
@@ -47,11 +51,13 @@ func reset() -> void:
 ## Положение и радиус кнопок зависят от размера экрана.
 func _buttons() -> Dictionary:
 	var s := _canvas.get_viewport_rect().size
+	var k := Global.button_scale
+	var br := Vector2(s.x, s.y)   # правый нижний угол
 	return {
-		"fire": [Vector2(s.x - 150, s.y - 150), 82.0],
-		"dash": [Vector2(s.x - 310, s.y - 95), 56.0],
-		"action": [Vector2(s.x - 120, s.y - 320), 52.0],
-		"ult": [Vector2(s.x - 300, s.y - 245), 48.0],
+		"fire": [br - Vector2(150, 150) * k, 82.0 * k],
+		"dash": [br - Vector2(310, 95) * k, 56.0 * k],
+		"action": [br - Vector2(120, 320) * k, 52.0 * k],
+		"ult": [br - Vector2(300, 245) * k, 48.0 * k],
 	}
 
 
@@ -84,7 +90,7 @@ func _touch_down(index: int, pos: Vector2) -> void:
 	if Global.fixed_joystick:
 		# Фиксированный джойстик: стоит на месте, касание засчитывается рядом с ним
 		var home := _joy_home()
-		if pos.distance_to(home) < JOY_RADIUS * 1.8:
+		if pos.distance_to(home) < _joy_r() * 1.8:
 			_fingers[index] = "joy"
 			_joy_active = true
 			_joy_center = home
@@ -115,19 +121,20 @@ func _update_joy(pos: Vector2) -> void:
 	var offset := pos - _joy_center
 	# Если палец ушёл далеко — плавающий джойстик «едет» за ним, фиксированный — нет
 	if Global.fixed_joystick:
-		move_vector = offset.limit_length(JOY_RADIUS) / JOY_RADIUS
+		move_vector = offset.limit_length(_joy_r()) / _joy_r()
 		if move_vector.length() < 0.15:
 			move_vector = Vector2.ZERO
 		return
-	if offset.length() > JOY_RADIUS:
-		_joy_center = pos - offset.normalized() * JOY_RADIUS
+	if offset.length() > _joy_r():
+		_joy_center = pos - offset.normalized() * _joy_r()
 		offset = pos - _joy_center
-	move_vector = offset / JOY_RADIUS
+	move_vector = offset / _joy_r()
 	if move_vector.length() < 0.15:
 		move_vector = Vector2.ZERO
 
 
 func _process(_delta: float) -> void:
+	_canvas.modulate.a = Global.button_alpha
 	var player: Player = null
 	if Global.game != null and is_instance_valid(Global.game):
 		player = Global.game.player
@@ -146,9 +153,9 @@ func _on_draw() -> void:
 	# Джойстик
 	var center := _joy_center if _joy_active else _joy_home()
 	var alpha := 0.55 if _joy_active else 0.25
-	_canvas.draw_circle(center, JOY_RADIUS, Color(1, 1, 1, 0.05))
-	_canvas.draw_arc(center, JOY_RADIUS, 0, TAU, 48, Color(cyan, alpha), 2.0, true)
-	_canvas.draw_circle(center + move_vector * JOY_RADIUS, 34.0, Color(cyan, alpha * 0.7))
+	_canvas.draw_circle(center, _joy_r(), Color(1, 1, 1, 0.05))
+	_canvas.draw_arc(center, _joy_r(), 0, TAU, 48, Color(cyan, alpha), 2.0, true)
+	_canvas.draw_circle(center + move_vector * _joy_r(), 34.0, Color(cyan, alpha * 0.7))
 
 	# Кнопки
 	var labels := {"fire": "ОГОНЬ", "dash": "РЫВОК", "action": action_text, "ult": "СКАН"}

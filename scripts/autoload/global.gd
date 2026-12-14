@@ -60,9 +60,24 @@ var _toast_layer: CanvasLayer
 var vibration := true      # настройка: вибрация
 var music_volume := 0.8    # настройка: громкость музыки 0..1
 var sfx_volume := 1.0      # настройка: громкость звуков 0..1
-var high_quality := true   # настройка: bloom и тени
-var fixed_joystick := false  # настройка: джойстик на месте или «плавающий»
-var show_fps := false        # настройка: показывать FPS
+# --- Настройки (все сохраняются в файл, см. SETTING_KEYS) ---
+var quality := 2             # 0 — низкое, 1 — среднее, 2 — высокое
+var fixed_joystick := false  # джойстик на месте или «плавающий»
+var show_fps := false
+var shake_scale := 1.0       # сила тряски экрана 0..1.5
+var shockwaves_on := true    # ударные волны (искажение экрана)
+var damage_numbers := true   # цифры урона
+var button_scale := 1.0      # размер сенсорных кнопок 0.8..1.4
+var button_alpha := 0.85     # непрозрачность сенсорных кнопок
+var camera_zoom := 1.2       # масштаб камеры (больше — ближе)
+var fps_limit := 60          # 30 / 60 / 0 (без ограничения)
+var aim_assist := true       # автоприцел на телефоне
+var story_seen := false      # предыстория уже показана
+
+const SETTING_KEYS := ["vibration", "music_volume", "sfx_volume", "quality", "fixed_joystick", "show_fps",
+	"shake_scale", "shockwaves_on", "damage_numbers", "button_scale", "button_alpha", "camera_zoom",
+	"fps_limit", "aim_assist", "story_seen"]
+const QUALITY_NAMES := ["Низкое", "Среднее", "Высокое"]
 var hitstop_until := 0     # до какого момента (мс) длится стоп-кадр
 var autotest := false  # режим автотеста — ничего не сохраняем
 
@@ -70,10 +85,17 @@ var autotest := false  # режим автотеста — ничего не с�
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_setup_input()
+	# На телефоне и в браузере по умолчанию — среднее качество
+	if OS.has_feature("mobile") or OS.has_feature("web"):
+		quality = 1
 	load_save()
+	apply_settings()
 	if OS.has_feature("web") and DisplayServer.is_touchscreen_available():
 		_setup_rotate_hint()
 	# Режим автотеста для разработчика: godot --path . -- --autotest
+	if "--uishots2" in OS.get_cmdline_user_args():
+		autotest = true
+		add_child(load("res://tests/ui_shots2.gd").new())
 	if "--uishots" in OS.get_cmdline_user_args():
 		add_child(load("res://tests/ui_shots.gd").new())
 	if "--quickshots" in OS.get_cmdline_user_args():
@@ -310,12 +332,8 @@ func save_game() -> void:
 	cfg.set_value("progress", "achievements", achievements.keys())
 	cfg.set_value("progress", "heroes_played", heroes_played.keys())
 	cfg.set_value("progress", "barrels_total", barrels_total)
-	cfg.set_value("settings", "vibration", vibration)
-	cfg.set_value("settings", "music_volume", music_volume)
-	cfg.set_value("settings", "sfx_volume", sfx_volume)
-	cfg.set_value("settings", "high_quality", high_quality)
-	cfg.set_value("settings", "fixed_joystick", fixed_joystick)
-	cfg.set_value("settings", "show_fps", show_fps)
+	for k in SETTING_KEYS:
+		cfg.set_value("settings", k, get(k))
 	cfg.save(SAVE_PATH)
 
 
@@ -332,12 +350,16 @@ func load_save() -> void:
 	for id in cfg.get_value("progress", "heroes_played", []):
 		heroes_played[id] = true
 	barrels_total = cfg.get_value("progress", "barrels_total", 0)
-	vibration = cfg.get_value("settings", "vibration", true)
-	music_volume = cfg.get_value("settings", "music_volume", 0.8)
-	sfx_volume = cfg.get_value("settings", "sfx_volume", 1.0)
-	high_quality = cfg.get_value("settings", "high_quality", true)
-	fixed_joystick = cfg.get_value("settings", "fixed_joystick", false)
-	show_fps = cfg.get_value("settings", "show_fps", false)
+	for k in SETTING_KEYS:
+		set(k, cfg.get_value("settings", k, get(k)))
+
+
+## Применить настройки сразу (в меню и прямо во время игры).
+func apply_settings() -> void:
+	Engine.max_fps = fps_limit
+	apply_audio()
+	if game != null and is_instance_valid(game):
+		game.apply_settings()
 
 
 ## Применить громкость к звуковым шинам Music и SFX (их создаёт sfx.gd).

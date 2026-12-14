@@ -24,7 +24,7 @@ void fragment() {
 		uv -= normalize(d + 0.0001) / vec2(aspect, 1.0) * ring * w.w * 0.028;
 	}
 	vec2 dir = uv - 0.5;
-	float ab = aberration + 0.0012;
+	float ab = aberration;
 	vec3 col;
 	col.r = texture(screen_tex, uv + dir * ab).r;
 	col.g = texture(screen_tex, uv).g;

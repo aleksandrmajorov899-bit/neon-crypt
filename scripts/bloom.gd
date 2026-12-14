@@ -11,7 +11,7 @@ var DOWNSCALE := 4.0
 var _mobile := false
 var _frame := 0
 
-var intensity := 1.7
+var intensity := 1.35
 var _world_vp: SubViewport
 var _blur_vp: SubViewport
 var _blur_rect: TextureRect
@@ -55,6 +55,14 @@ func _ready() -> void:
 	add_child(_out)
 	_resize()
 	get_viewport().size_changed.connect(_resize)
+	# Синхронизация с камерой прямо перед отрисовкой кадра — иначе свечение
+	# отстаёт на кадр от объектов и картинка «плывёт»
+	RenderingServer.frame_pre_draw.connect(_sync)
+
+
+func _exit_tree() -> void:
+	if RenderingServer.frame_pre_draw.is_connected(_sync):
+		RenderingServer.frame_pre_draw.disconnect(_sync)
 
 
 func _resize() -> void:
@@ -65,12 +73,8 @@ func _resize() -> void:
 	_blur_rect.size = Vector2(small)
 
 
-func _process(_delta: float) -> void:
+func _sync() -> void:
 	# Маленький буфер повторяет положение основной камеры, но в уменьшенном масштабе
 	_world_vp.canvas_transform = Transform2D().scaled(Vector2.ONE / DOWNSCALE) * get_viewport().canvas_transform
-	if _mobile:
-		_frame += 1
-		var mode := SubViewport.UPDATE_ALWAYS if _frame % 2 == 0 else SubViewport.UPDATE_DISABLED
-		_world_vp.render_target_update_mode = mode
-		_blur_vp.render_target_update_mode = mode
+
 	_out.modulate = Color(intensity, intensity, intensity, 1.0)

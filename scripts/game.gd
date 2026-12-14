@@ -15,11 +15,16 @@ var rooms: Array = []
 var current_room: Room = null
 var game_over := false
 var enemies: Array = []   # кэш врагов: обновляется 1 раз за кадр физики (оптимизация)
+var fx_add: Node2D        # единый рисовальщик искр, вспышек, колец (см. fx.gd)
+var fx_text: Node2D       # единый рисовальщик всплывающего текста
 
 var _shake := 0.0
 var _flash := 0.0
 var _post: ShaderMaterial
 var _void_mat: ShaderMaterial
+var _void_layer: CanvasLayer
+var _bloom: Bloom = null
+var _dark: CanvasModulate
 var _waves: Array = []   # ударные волны: [мировая позиция, время, сила]
 
 
@@ -36,6 +41,12 @@ func _ready() -> void:
 	entities.name = "Entities"
 	add_child(entities)
 
+	var renderers := FX.create_renderers()
+	fx_add = renderers[0]
+	fx_text = renderers[1]
+	add_child(fx_add)
+	add_child(fx_text)
+
 	player = Player.new()
 	player.name = "Player"
 	player.apply_hero(Global.hero, Global.player_state.is_empty())
@@ -51,14 +62,15 @@ func _ready() -> void:
 	player.add_child(camera)
 
 	# Общее затемнение мира: всё, что не освещено светом героя и вспышек, темнее
-	var dark := CanvasModulate.new()
-	dark.color = Color(0.62, 0.64, 0.74)
-	add_child(dark)
+	_dark = CanvasModulate.new()
+	_dark.color = Color(0.62, 0.64, 0.74)
+	add_child(_dark)
 
 	# Фон «цифровая бездна» — самый нижний слой
 	var void_layer := CanvasLayer.new()
 	void_layer.layer = -1
 	add_child(void_layer)
+	_void_layer = void_layer
 	var void_rect := ColorRect.new()
 	void_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	void_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -68,8 +80,6 @@ func _ready() -> void:
 	void_layer.add_child(void_rect)
 
 	# Неоновое свечение (bloom) — см. bloom.gd
-	if Global.high_quality:
-		add_child(Bloom.new())
 
 	# Пост-обработка: CanvasLayer со шейдером поверх мира, но под интерфейсом
 	var post_layer := CanvasLayer.new()
@@ -121,6 +131,7 @@ func _ready() -> void:
 
 	build_floor()
 	spawn_drones()
+	apply_settings()
 
 
 ## Сгенерировать и построить текущий сектор.
@@ -131,6 +142,8 @@ func build_floor() -> void:
 		c.queue_free()
 	current_room = null
 	player.nearby_pickup = null
+	fx_add.clear()
+	fx_text.clear()
 
 	var pal := LevelBuilder.palette(Global.floor_num)
 	RenderingServer.set_default_clear_color(pal["bg"])
@@ -222,6 +235,27 @@ func _on_player_died() -> void:
 	var record := Global.finish_run(false)
 	await get_tree().create_timer(1.5).timeout
 	hud.show_end(false, record)
+
+
+## Применить настройки графики (вызывается при старте и при изменении в паузе).
+##   Низкое: без bloom, света, теней, фона-бездны и сканлайнов.
+##   Среднее: свет героя без теней, фон-бездна, без bloom.
+##   Высокое: всё, включая bloom и тени от стен.
+func apply_settings() -> void:
+	var q := Global.quality
+	if q == 2 and _bloom == null:
+		_bloom = Bloom.new()
+		add_child(_bloom)
+	elif q < 2 and _bloom != null:
+		_bloom.queue_free()
+		_bloom = null
+	_dark.visible = q >= 1
+	_void_layer.visible = q >= 1
+	_post.set_shader_parameter("scanlines", 0.06 if q >= 1 else 0.0)
+	player.set_quality(q)
+	camera.zoom = Vector2.ONE * Global.camera_zoom
+	if touch != null:
+		touch._canvas.queue_redraw()
 
 
 ## Стоп-кадр: замедляем время почти до нуля на долю секунды.

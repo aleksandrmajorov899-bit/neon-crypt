@@ -225,7 +225,7 @@ func cinematic(title: String, subtitle: String, color: Color, duration := 2.4, z
 	tw.tween_property(_subtitle, "modulate:a", 1.0, 0.3).set_delay(0.5)
 	tw.tween_callback(func(): FX.shake(8.0)).set_delay(0.45)
 	if zoom > 0.0:
-		tw.tween_property(game.camera, "zoom", Vector2(zoom, zoom), 0.6).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.tween_property(game.camera, "zoom", Vector2.ONE * Global.camera_zoom * zoom / 1.2, 0.6).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tw.chain().tween_interval(duration)
 	tw.chain().set_parallel(true)
 	tw.tween_property(_bar_top, "offset_bottom", 0.0, 0.4)
@@ -233,7 +233,7 @@ func cinematic(title: String, subtitle: String, color: Color, duration := 2.4, z
 	tw.tween_property(_title, "modulate:a", 0.0, 0.3)
 	tw.tween_property(_subtitle, "modulate:a", 0.0, 0.3)
 	if zoom > 0.0:
-		tw.tween_property(game.camera, "zoom", Vector2(1.2, 1.2), 0.8).set_trans(Tween.TRANS_CUBIC)
+		tw.tween_property(game.camera, "zoom", Vector2.ONE * Global.camera_zoom, 0.8).set_trans(Tween.TRANS_CUBIC)
 
 
 # ---------- Пауза и финальные экраны ----------
@@ -245,7 +245,18 @@ func show_pause() -> void:
 	_make_overlay("pause", "ПАУЗА", UiKit.CYAN, [
 		"Сектор %d: %s" % [Global.floor_num, Global.floor_name()],
 		"Очки: %d   Уничтожено вирусов: %d" % [Global.score, Global.kills],
-	], [["Продолжить", _resume], ["Заново", _restart], ["В меню", _to_menu]])
+	], [["Продолжить", _resume], ["Настройки", _open_settings], ["Заново", _restart], ["В меню", _to_menu]])
+
+
+## Настройки прямо во время игры (игра остаётся на паузе).
+func _open_settings() -> void:
+	var panel := SettingsPanel.new()
+	if _overlay != null:
+		_overlay.visible = false
+		panel.closed.connect(func():
+			if _overlay != null:
+				_overlay.visible = true)
+	add_child(panel)
 
 
 func _resume() -> void:

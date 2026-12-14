@@ -49,105 +49,49 @@ func make_glow(color: Color, radius: float) -> Sprite2D:
 	return s
 
 
-## Короткая световая вспышка в мире (выстрел, взрыв, смерть врага).
-func flash(pos: Vector2, color: Color, radius: float, duration := 0.2) -> void:
-	var parent := _parent()
-	if parent == null:
-		return
-	var s := make_glow(color, radius)
-	s.show_behind_parent = false
-	s.position = pos
-	s.z_index = 19
-	parent.add_child(s)
-	var tw := s.create_tween().set_parallel()
-	tw.tween_property(s, "scale", s.scale * 1.4, duration)
-	tw.tween_property(s, "modulate:a", 0.0, duration)
-	tw.chain().tween_callback(s.queue_free)
-
-
-# --- Лимиты одновременных эффектов (оптимизация: защита от «взрыва» числа узлов) ---
-const MAX_BURSTS := 28
-const MAX_NUMBERS := 12
-const MAX_SCORCH := 24
-var _bursts := 0
-var _numbers := 0
+const MAX_SCORCH := 24          # не больше 24 подпалин на полу одновременно
 var _scorches: Array = []
 
 
-## Цифра урона (с лимитом: при массовой бойне лишние цифры просто не показываем).
+## Короткая световая вспышка в мире (выстрел, взрыв, смерть врага).
+func flash(pos: Vector2, color: Color, radius: float, duration := 0.2) -> void:
+	var r := _add_renderer()
+	if r != null:
+		r.add_flash(pos, color, radius, duration)
+
+
+## Цифра урона (можно выключить в настройках).
 func damage_number(pos: Vector2, amount: float) -> void:
-	if _numbers >= MAX_NUMBERS:
+	if not Global.damage_numbers:
 		return
-	_numbers += 1
 	popup(pos, str(int(round(amount))), Color(1, 1, 1, 0.9), 15)
-	get_tree().create_timer(0.75, false).timeout.connect(func(): _numbers -= 1)
 
 
-## Взрыв частиц (CPUParticles2D работает на любом телефоне). Частицы светятся (аддитивно).
+## Взрыв искр. Раньше каждый взрыв был отдельным узлом CPUParticles2D;
+## теперь искры — это просто записи в массивах единого рисовальщика (в разы быстрее).
 func burst(pos: Vector2, color: Color, amount := 12, speed := 220.0, lifetime := 0.45, size := 3.0) -> void:
-	var parent := _parent()
-	if parent == null or _bursts >= MAX_BURSTS:
+	var r := _add_renderer()
+	if r == null:
 		return
-	_bursts += 1
-	if OS.has_feature("mobile") or OS.has_feature("web"):
-		amount = maxi(4, int(amount * 0.6))
-	var p := CPUParticles2D.new()
-	p.position = pos
-	p.z_index = 20
-	p.material = add_mat
-	p.one_shot = true
-	p.amount = amount
-	p.lifetime = lifetime
-	p.explosiveness = 1.0
-	p.spread = 180.0
-	p.gravity = Vector2.ZERO
-	p.initial_velocity_min = speed * 0.3
-	p.initial_velocity_max = speed
-	p.damping_min = speed * 0.8
-	p.damping_max = speed * 1.6
-	p.scale_amount_min = size * 0.6
-	p.scale_amount_max = size * 1.4
-	var curve := Curve.new()
-	curve.add_point(Vector2(0, 1))
-	curve.add_point(Vector2(1, 0.2))
-	p.scale_amount_curve = curve
-	var ramp := Gradient.new()
-	ramp.set_color(0, Color(1, 1, 1).lerp(color, 0.4))
-	ramp.set_color(1, Color(color, 0.0))
-	ramp.add_point(0.25, color)
-	p.color_ramp = ramp
-	parent.add_child(p)
-	p.emitting = true
-	get_tree().create_timer(lifetime + 0.3, false).timeout.connect(func():
-		_bursts -= 1
-		if is_instance_valid(p):
-			p.queue_free())
+	var mult: float = [0.35, 0.7, 1.0][Global.quality]
+	r.add_sparks(pos, color, maxi(2, int(amount * mult)), speed, lifetime, size)
 
 
-## Всплывающий текст (цифры урона, «Нет энергии!» и т.п.).
+## Всплывающий текст (цифры урона, «Нет энергии!» и т.п.) — тоже через рисовальщик.
 func popup(pos: Vector2, text: String, color := Color.WHITE, font_size := 18) -> void:
-	var parent := _parent()
-	if parent == null:
-		return
-	var l := Label.new()
-	l.text = text
-	l.z_index = 50
-	l.add_theme_font_override("font", font)
-	l.add_theme_font_size_override("font_size", font_size)
-	l.add_theme_color_override("font_color", color)
-	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	l.add_theme_constant_override("outline_size", 6)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.size = Vector2(240, 30)
-	l.pivot_offset = Vector2(120, 15)
-	l.position = pos - Vector2(120, 24) + Vector2(randf_range(-10, 10), 0)
-	l.scale = Vector2(0.4, 0.4)
-	parent.add_child(l)
-	var tw := l.create_tween().set_parallel()
-	tw.tween_property(l, "scale", Vector2.ONE, 0.15).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_property(l, "position:y", l.position.y - 42, 0.7).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tw.tween_property(l, "modulate:a", 0.0, 0.35).set_delay(0.4)
-	tw.chain().tween_callback(l.queue_free)
+	if Global.game != null and is_instance_valid(Global.game) and Global.game.fx_text != null:
+		Global.game.fx_text.add_text(pos + Vector2(randf_range(-10, 10), 0), text, color, font_size)
+
+
+## Создать рисовальщики эффектов (вызывает игровая сцена).
+func create_renderers() -> Array:
+	return [FxAdditive.new(), FxText.new()]
+
+
+func _add_renderer() -> FxAdditive:
+	if Global.game != null and is_instance_valid(Global.game):
+		return Global.game.fx_add
+	return null
 
 
 ## Лазерный луч, который быстро гаснет.
@@ -185,28 +129,21 @@ func laser(from: Vector2, to: Vector2, color: Color, width := 10.0) -> void:
 
 ## Расширяющееся кольцо (взрыв ракеты, появление босса).
 func ring(pos: Vector2, radius: float, color: Color, duration := 0.35) -> void:
-	var parent := _parent()
-	if parent == null:
-		return
-	var r := RingFx.new()
-	r.position = pos
-	r.max_radius = radius
-	r.color = color
-	r.duration = duration
-	r.material = add_mat
-	parent.add_child(r)
+	var r := _add_renderer()
+	if r != null:
+		r.add_ring(pos, color, radius, duration)
 
 
 func shake(amount: float) -> void:
 	if Global.game != null and is_instance_valid(Global.game):
-		Global.game.add_shake(amount)
+		Global.game.add_shake(amount * Global.shake_scale)
 
 
 ## Временный источник света (вспышка взрыва освещает комнату). Не больше 3 одновременно.
 var _lights := 0
 func light(pos: Vector2, color: Color, radius: float, energy := 1.2, duration := 0.35) -> void:
 	var parent := _parent()
-	if parent == null or _lights >= 2:
+	if parent == null or _lights >= 2 or Global.quality == 0:
 		return
 	_lights += 1
 	var l := PointLight2D.new()
@@ -231,6 +168,9 @@ func vibrate(ms: int) -> void:
 
 ## Ударная волна (искажение экрана).
 func shockwave(pos: Vector2, strength := 1.0) -> void:
+	# Только крупные события и только если включено в настройках (иначе экран «плывёт»)
+	if not Global.shockwaves_on or strength < 0.9 or Global.quality == 0:
+		return
 	if Global.game != null and is_instance_valid(Global.game):
 		Global.game.shockwave(pos, strength)
 
@@ -260,31 +200,6 @@ func hitstop(duration: float) -> void:
 		Global.game.hitstop(duration)
 
 
-## Внутренний класс: кольцо, рисуемое через _draw.
-class RingFx extends Node2D:
-	var max_radius := 80.0
-	var color := Color.WHITE
-	var duration := 0.35
-	var _t := 0.0
-
-	func _ready() -> void:
-		z_index = 18
-
-	func _process(delta: float) -> void:
-		_t += delta
-		if _t >= duration:
-			queue_free()
-		queue_redraw()
-
-	func _draw() -> void:
-		var k := _t / duration
-		var e := 1.0 - pow(1.0 - k, 3.0)   # плавное замедление
-		var r := max_radius * (0.2 + 0.8 * e)
-		draw_circle(Vector2.ZERO, r, Color(color, 0.18 * (1.0 - k)))
-		draw_arc(Vector2.ZERO, r, 0, TAU, 64, Color(color, 1.0 - k), 8.0 * (1.0 - k) + 1.0, true)
-		draw_arc(Vector2.ZERO, r * 0.8, 0, TAU, 64, Color(color, 0.4 * (1.0 - k)), 3.0, true)
-
-
 ## Подпалина на полу: тёмное пятно с цветными «брызгами», гаснет за 8 секунд.
 class Scorch extends Node2D:
 	var color := Color.WHITE
@@ -310,3 +225,129 @@ class Scorch extends Node2D:
 			var dir := Vector2.from_angle(sp[0])
 			draw_line(dir * radius * 0.4, dir * radius * float(sp[1]), Color(color, 0.35), 2.0)
 		draw_arc(Vector2.ZERO, radius * 0.8, 0, TAU, 24, Color(color, 0.18), 1.5)
+
+
+
+# =====================================================================
+## Единый рисовальщик «светящихся» эффектов (аддитивное смешивание):
+## искры, вспышки и кольца хранятся в массивах и рисуются одним узлом за один проход.
+## Это главная оптимизация: на попадание не создаётся ни одного нового узла.
+class FxAdditive extends Node2D:
+	const MAX_SPARKS := 500
+	var s_pos := PackedVector2Array()
+	var s_vel := PackedVector2Array()
+	var s_life := PackedFloat32Array()
+	var s_max := PackedFloat32Array()
+	var s_size := PackedFloat32Array()
+	var s_col := PackedColorArray()
+	var flashes: Array = []   # [pos, color, radius, t, dur]
+	var rings: Array = []     # [pos, color, radius, t, dur]
+	var _was_busy := false
+
+	func _ready() -> void:
+		z_index = 20
+		material = FX.add_mat
+
+	func clear() -> void:
+		s_pos.clear(); s_vel.clear(); s_life.clear(); s_max.clear(); s_size.clear(); s_col.clear()
+		flashes.clear()
+		rings.clear()
+
+	func add_sparks(pos: Vector2, color: Color, n: int, speed: float, life: float, size: float) -> void:
+		for i in n:
+			if s_pos.size() >= MAX_SPARKS:
+				return
+			s_pos.append(pos)
+			s_vel.append(Vector2.from_angle(randf() * TAU) * randf_range(speed * 0.3, speed))
+			var l := life * randf_range(0.7, 1.1)
+			s_life.append(l)
+			s_max.append(l)
+			s_size.append(size * randf_range(0.6, 1.4))
+			s_col.append(color)
+
+	func add_flash(pos: Vector2, color: Color, radius: float, dur: float) -> void:
+		if flashes.size() < 40:
+			flashes.append([pos, color, radius, 0.0, dur])
+
+	func add_ring(pos: Vector2, color: Color, radius: float, dur: float) -> void:
+		if rings.size() < 24:
+			rings.append([pos, color, radius, 0.0, dur])
+
+	func _process(delta: float) -> void:
+		# Искры: движение с затуханием скорости; умершие удаляем заменой на последнюю (O(1))
+		var i := 0
+		while i < s_pos.size():
+			s_life[i] -= delta
+			if s_life[i] <= 0.0:
+				var last := s_pos.size() - 1
+				s_pos[i] = s_pos[last]; s_vel[i] = s_vel[last]; s_life[i] = s_life[last]
+				s_max[i] = s_max[last]; s_size[i] = s_size[last]; s_col[i] = s_col[last]
+				s_pos.resize(last); s_vel.resize(last); s_life.resize(last)
+				s_max.resize(last); s_size.resize(last); s_col.resize(last)
+				continue
+			s_pos[i] += s_vel[i] * delta
+			s_vel[i] *= maxf(0.0, 1.0 - delta * 5.0)
+			i += 1
+		for f in flashes:
+			f[3] += delta
+		flashes = flashes.filter(func(f): return f[3] < f[4])
+		for r in rings:
+			r[3] += delta
+		rings = rings.filter(func(r): return r[3] < r[4])
+		var busy := s_pos.size() > 0 or not flashes.is_empty() or not rings.is_empty()
+		if busy or _was_busy:
+			queue_redraw()   # перерисовываем только когда есть что рисовать (+1 кадр, чтобы стереть)
+		_was_busy = busy
+
+	func _draw() -> void:
+		for i in s_pos.size():
+			var k := s_life[i] / s_max[i]
+			var sz := s_size[i] * (0.3 + 0.7 * k)
+			var c := Color.WHITE.lerp(s_col[i], clampf((1.0 - k) * 3.0, 0.0, 1.0))
+			c.a = k
+			draw_rect(Rect2(s_pos[i] - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), c)
+		for f in flashes:
+			var k: float = f[3] / f[4]
+			var rad: float = f[2] * (1.0 + 0.4 * k)
+			draw_texture_rect(FX.glow_tex, Rect2(f[0] - Vector2(rad, rad), Vector2(rad, rad) * 2.0), false, Color(f[1], (1.0 - k) * f[1].a))
+		for r in rings:
+			var k: float = r[3] / r[4]
+			var e := 1.0 - pow(1.0 - k, 3.0)
+			var rad: float = r[2] * (0.2 + 0.8 * e)
+			draw_arc(r[0], rad, 0, TAU, 48, Color(r[1], 1.0 - k), 8.0 * (1.0 - k) + 1.0, true)
+			draw_arc(r[0], rad * 0.8, 0, TAU, 40, Color(r[1], 0.4 * (1.0 - k)), 3.0, true)
+
+
+## Единый рисовальщик текста (цифры урона, подсказки) — обычное смешивание.
+class FxText extends Node2D:
+	var items: Array = []   # [pos, text, color, size, t]
+
+	func _ready() -> void:
+		z_index = 50
+
+	func clear() -> void:
+		items.clear()
+
+	func add_text(pos: Vector2, text: String, color: Color, size: int) -> void:
+		if items.size() >= 24:
+			items.pop_front()
+		items.append([pos, text, color, size, 0.0])
+
+	func _process(delta: float) -> void:
+		for it in items:
+			it[4] += delta
+		var had := not items.is_empty()
+		items = items.filter(func(it): return it[4] < 0.75)
+		if had:
+			queue_redraw()
+
+	func _draw() -> void:
+		for it in items:
+			var t: float = it[4]
+			var pop := minf(1.0, t / 0.12)
+			var size := int(it[3] * (0.5 + 0.5 * pop + 0.25 * (1.0 - pop)))
+			var y := -42.0 * (1.0 - pow(1.0 - minf(1.0, t / 0.7), 3.0))
+			var alpha := 1.0 if t < 0.4 else 1.0 - (t - 0.4) / 0.35
+			var pos: Vector2 = it[0] + Vector2(-120, y)
+			draw_string_outline(FX.font, pos, it[1], HORIZONTAL_ALIGNMENT_CENTER, 240, size, 6, Color(0, 0, 0, 0.9 * alpha))
+			draw_string(FX.font, pos, it[1], HORIZONTAL_ALIGNMENT_CENTER, 240, size, Color(it[2], it[2].a * alpha))

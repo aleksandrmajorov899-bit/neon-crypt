@@ -34,7 +34,7 @@ func _ready() -> void:
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 	_main_box = VBoxContainer.new()
-	_main_box.add_theme_constant_override("separation", 14)
+	_main_box.add_theme_constant_override("separation", 10)
 	center.add_child(_main_box)
 
 	# Глитч-заголовок: три копии текста (голубая, пурпурная, белая), которые иногда «рвутся»
@@ -57,6 +57,9 @@ func _ready() -> void:
 	var help := UiKit.button("Как играть")
 	help.pressed.connect(_show_help)
 	_add_centered(help)
+	var story := UiKit.button("Предыстория")
+	story.pressed.connect(func(): get_tree().change_scene_to_file("res://scenes/story.tscn"))
+	_add_centered(story)
 	var ach := UiKit.button("Достижения")
 	ach.pressed.connect(_show_achievements)
 	_add_centered(ach)
@@ -71,7 +74,7 @@ func _ready() -> void:
 	var rec := "Рекорд: %d    Лучший сектор: %d/%d    Побед: %d" % [Global.best_score, Global.best_floor, Global.FLOOR_COUNT, Global.wins]
 	_main_box.add_child(UiKit.label(rec, 20, Color(1, 1, 1, 0.6)))
 
-	var ver := UiKit.label("v1.3 · Godot 4", 14, Color(1, 1, 1, 0.35))
+	var ver := UiKit.label("v1.4 · Godot 4", 14, Color(1, 1, 1, 0.35))
 	ver.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	ver.offset_left = -200
 	ver.offset_top = -30
@@ -82,10 +85,14 @@ func _ready() -> void:
 
 	if not Global.use_touch():
 		play.grab_focus()
+	# Первый запуск — сначала предыстория
+	if not Global.story_seen and not Global.autotest:
+		get_tree().change_scene_to_file.call_deferred("res://scenes/story.tscn")
 
 
 func _add_centered(c: Control) -> void:
 	c.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	c.custom_minimum_size.y = 54   # кнопок много — делаем их чуть ниже
 	_main_box.add_child(c)
 
 
@@ -167,38 +174,12 @@ func _add_back(box: VBoxContainer, bg: Control) -> void:
 	box.add_child(back)
 
 
-## Экран настроек: громкость, вибрация, качество графики. Сохраняется в файл.
+## Экран настроек (общая панель SettingsPanel — та же, что в паузе).
 func _show_settings() -> void:
 	_main_box.visible = false
-	var bg := ColorRect.new()
-	bg.color = Color(0, 0, 0.03, 0.8)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.add_child(center)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 18)
-	center.add_child(box)
-	box.add_child(UiKit.label("НАСТРОЙКИ", 44, UiKit.CYAN, 10))
-	box.add_child(_slider_row("Музыка", Global.music_volume, func(v):
-		Global.music_volume = v
-		Global.apply_audio()))
-	box.add_child(_slider_row("Звуки", Global.sfx_volume, func(v):
-		Global.sfx_volume = v
-		Global.apply_audio()
-		Sfx.play("ui")))
-	box.add_child(_toggle_row("Вибрация", Global.vibration, func(on): Global.vibration = on))
-	box.add_child(_toggle_row("Высокое качество (свечение, тени)", Global.high_quality, func(on): Global.high_quality = on))
-	box.add_child(_toggle_row("Фиксированный джойстик", Global.fixed_joystick, func(on): Global.fixed_joystick = on))
-	box.add_child(_toggle_row("Показывать FPS", Global.show_fps, func(on): Global.show_fps = on))
-	var back := UiKit.button("Назад")
-	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	back.pressed.connect(func():
-		Global.save_game()
-		bg.queue_free()
-		_main_box.visible = true)
-	box.add_child(back)
+	var panel := SettingsPanel.new()
+	panel.closed.connect(func(): _main_box.visible = true)
+	add_child(panel)
 
 
 func _slider_row(title: String, value: float, on_change: Callable) -> Control:

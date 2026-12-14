@@ -49,6 +49,7 @@ var _anim := 0.0
 var _no_energy_msg := 0.0
 var _kick := 0.0          # отдача оружия (сдвиг назад после выстрела)
 var _target: Node2D = null
+var _light: PointLight2D
 var _target_t := 0.0
 var _ghost_t := 0.0
 var _thrusters: CPUParticles2D
@@ -71,12 +72,13 @@ func _ready() -> void:
 	var pool := FX.make_glow(Color(0.25, 0.85, 1.0, 0.08), 200.0)
 	add_child(pool)
 	# Динамический свет героя: PointLight2D с тенями от стен (LightOccluder2D)
-	var light := PointLight2D.new()
+	_light = PointLight2D.new()
+	var light := _light
 	light.texture = FX.glow_tex
 	light.texture_scale = 7.0
 	light.color = Color(0.45, 0.9, 1.0)
 	light.energy = 1.1
-	light.shadow_enabled = Global.high_quality
+	light.shadow_enabled = Global.quality >= 2
 	light.shadow_filter = PointLight2D.SHADOW_FILTER_PCF5
 	light.shadow_filter_smooth = 3.0
 	light.shadow_color = Color(0, 0, 0, 0.9)
@@ -102,6 +104,13 @@ func _ready() -> void:
 	ramp.set_color(1, Color(0.1, 0.4, 1.0, 0.0))
 	_thrusters.color_ramp = ramp
 	add_child(_thrusters)
+
+
+## Качество графики: свет героя (с 1-го уровня) и тени от стен (только 2-й).
+func set_quality(q: int) -> void:
+	if _light != null:
+		_light.enabled = q >= 1
+		_light.shadow_enabled = q >= 2
 
 
 # --------- Герой ---------
@@ -325,6 +334,9 @@ func _update_aim() -> void:
 		var to_mouse := get_global_mouse_position() - global_position
 		if to_mouse.length() > 4.0:
 			aim_dir = to_mouse.normalized()
+		return
+	if not Global.aim_assist:
+		aim_dir = move_dir
 		return
 	# Автоприцел: цель ищем раз в 0.1 с (лучи — дорогие), между поисками держим старую
 	_target_t -= get_physics_process_delta_time()
