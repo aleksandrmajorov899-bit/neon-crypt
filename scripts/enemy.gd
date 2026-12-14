@@ -64,6 +64,12 @@ var _freeze_t := 0.0
 var _face := Vector2.RIGHT     # куда «смотрит» модель (плавно)
 const VIS := 1.3               # масштаб отрисовки модели относительно хитбокса
 var _fire_anim := 0.0          # анимация выстрела (пасть/крышка/отдача)
+var _wind := 0.0               # подготовка атаки (видимое предупреждение)
+var _lunge_t := 0.0            # баг: рывок-укус
+var _lunge_dir := Vector2.ZERO
+var _fire_side := 1.0          # турель: какой ствол стреляет
+var _keys := 0                 # шифровальщик: ключи на орбите
+var _key_t := 0.0
 
 
 ## Статусы от перков: burn — горение, freeze — заморозка.
@@ -190,33 +196,56 @@ func _physics_process(delta: float) -> void:
 
 
 ## «Мозг» врага: возвращает желаемую скорость. Это простой конечный автомат по типу врага.
+## «Мозг» врага: возвращает желаемую скорость. У каждого вируса свой цикл атаки:
+## подготовка (_wind — видимая анимация-предупреждение) → атака → перезарядка (_shoot_t).
 func _ai(delta: float, player: Player) -> Vector2:
 	var to_p := player.global_position - global_position
 	var dist := to_p.length()
 	var dir := to_p / maxf(dist, 0.001)
+	_shoot_t -= delta
 	match kind:
 		"bug":
-			# Бежит на игрока, слегка виляя
+			# Прыжок-укус: приседает (дрожит, жвала краснеют) → рывок к игроку
+			if _lunge_t > 0.0:
+				_lunge_t -= delta
+				return _lunge_dir * 520.0
+			if _wind > 0.0:
+				_wind -= delta
+				if _wind <= 0.0:
+					_lunge_t = 0.3
+					_lunge_dir = dir
+					_shoot_t = 1.8
+					Sfx.play("dash", 0.3)
+				return Vector2.ZERO
+			if dist < 190.0 and _shoot_t <= 0.0 and _can_see(player.global_position):
+				_wind = 0.45
+				return Vector2.ZERO
 			return (dir + dir.orthogonal() * sin(_t * 6.0) * 0.5).normalized() * speed
 
 		"trojan":
-			_shoot_t -= delta
-			if _shoot_t <= 0.0 and _can_see(player.global_position):
-				_shoot_t = 1.7 if Global.floor_num == 1 else 1.35
-				if Global.floor_num >= 2:
-					for a: float in [-15.0, 0.0, 15.0]:
-						_shoot(dir.rotated(deg_to_rad(a)), 250.0)
-				else:
-					_shoot(dir, 240.0)
-				Sfx.play("enemy_shoot")
-			# Держит дистанцию 220–380 пикселей, иначе ходит вокруг игрока
-			if dist < 220.0:
+			# Пушечное ядро: конь вскидывает голову, ствол раскаляется → ядро, разлетающееся шрапнелью
+			if _shoot_t <= 0.55 and _shoot_t > 0.0:
+				_wind = _shoot_t
+				return Vector2.ZERO
+			if _shoot_t <= 0.0:
+				_wind = 0.0
+				if _can_see(player.global_position):
+					var b := _shoot(dir, 230.0, Color(1.0, 0.55, 0.2), 2.0)
+					b.shape = "cannon"
+					b.radius = 9.0
+					b.shrapnel = 6 if Global.floor_num < 2 else 8
+					b.life = 1.5
+					Sfx.play("rocket")
+					FX.shake(2.0)
+				_shoot_t = 2.6
+			if dist < 230.0:
 				return -dir * speed
-			elif dist > 380.0:
+			elif dist > 400.0:
 				return dir * speed
 			return dir.orthogonal() * _strafe * speed * 0.7
 
 		"worm":
+			# Кислотный плевок по дуге: раздувается → капля летит туда, где будет игрок → лужа
 			if ((Global.floor_num - 1) % 3) + 1 == 2:
 				_trail_t -= delta
 				if _trail_t <= 0.0:
@@ -226,39 +255,46 @@ func _ai(delta: float, player: Player) -> Vector2:
 					pool.lifetime = 3.5
 					pool.position = global_position
 					Global.game.entities.call_deferred("add_child", pool)
-			_shoot_t -= delta
+			if _shoot_t <= 0.6 and _shoot_t > 0.0:
+				_wind = _shoot_t
+				return dir * speed * 0.2
 			if _shoot_t <= 0.0:
-				_shoot_t = 2.8
-				var n := 10 if Global.floor_num < 3 else 14
-				for i in n:
-					_shoot(Vector2.from_angle(i * TAU / n + _t), 170.0, Color(0.8, 0.5, 1.0))
-				Sfx.play("enemy_shoot")
+				_wind = 0.0
+				_shoot_t = 2.6
+				var b := _shoot(dir, 0.0, Color(0.5, 1.0, 0.3), 1.0)
+				b.shape = "glob"
+				b.lob = true
+				b.radius = 7.0
+				b.lob_from = global_position
+				b.lob_to = player.global_position + player.velocity * 0.5
+				b.lob_time = 0.9
+				b.life = 5.0
+				Sfx.play("enemy_shoot", 0.3)
 			return dir * speed
 
 		"shard":
-			# Осколок ядра кружит вокруг игрока и стреляет очередями
-			_shoot_t -= delta
 			if _shoot_t <= 0.0 and _can_see(player.global_position):
 				_shoot_t = 1.3
-				for a: float in [-8.0, 8.0]:
-					_shoot(dir.rotated(deg_to_rad(a)), 280.0, Color(1.0, 0.3, 0.5))
+				for a: float in [-10.0, 10.0]:
+					var b := _shoot(dir.rotated(deg_to_rad(a)), 280.0, Color(1.0, 0.3, 0.5))
+					b.shape = "spike"
 				Sfx.play("enemy_shoot")
 			var want := 240.0
 			return (dir.orthogonal() * _strafe + dir * clampf((dist - want) / 100.0, -1.0, 1.0)).normalized() * speed
 
 		"keylogger":
-			# Кейлоггер-снайпер: держит дистанцию, показывает лазерный прицел, затем мощный выстрел
-			_shoot_t -= delta
+			# Снайпер: лазерный прицел следит → фиксируется → быстрый трассер
 			if _shoot_t < 0.9:
 				if _shoot_t > 0.25:
-					_aim_lock = dir   # прицел следит за игроком, в последние 0.25 с — фиксируется
-					# длина луча — до стены (луч не проходит сквозь стены)
+					_aim_lock = dir
 					var q := PhysicsRayQueryParameters2D.create(global_position, global_position + dir * 900.0, 1)
 					var hit := get_world_2d().direct_space_state.intersect_ray(q)
 					_aim_len = 900.0 if hit.is_empty() else global_position.distance_to(hit["position"])
 				if _shoot_t <= 0.0:
 					_shoot_t = 2.8
-					_shoot(_aim_lock, 720.0, Color(1.0, 0.3, 0.2), 2.0)
+					var b := _shoot(_aim_lock, 780.0, Color(1.0, 0.3, 0.2), 2.0)
+					b.shape = "tracer"
+					b.radius = 4.0
 					Sfx.play("laser", 0.1)
 				return Vector2.ZERO
 			if dist < 300.0:
@@ -268,14 +304,16 @@ func _ai(delta: float, player: Player) -> Vector2:
 			return dir.orthogonal() * _strafe * speed
 
 		"rootkit":
-			# Руткит: на поверхности стреляет кольцом, потом зарывается и выныривает под игроком
+			# На поверхности — веер свёрл; под землёй ползёт к игроку; при выходе — кольцо шипов
 			_phase_t -= delta
 			if not burrowed:
-				_shoot_t -= delta
-				if _shoot_t <= 0.0:
-					_shoot_t = 1.6
-					for i in 6:
-						_shoot(Vector2.from_angle(i * TAU / 6.0 + _t), 190.0)
+				if _shoot_t <= 0.0 and _can_see(player.global_position):
+					_shoot_t = 1.4
+					for a: float in [-18.0, 0.0, 18.0]:
+						var b := _shoot(dir.rotated(deg_to_rad(a)), 230.0, Color(0.35, 1.0, 0.45))
+						b.shape = "drill"
+						b.radius = 6.0
+					Sfx.play("enemy_shoot")
 				if _phase_t <= 0.0:
 					burrowed = true
 					_phase_t = 2.2
@@ -284,49 +322,81 @@ func _ai(delta: float, player: Player) -> Vector2:
 			if _phase_t <= 0.0:
 				burrowed = false
 				_phase_t = 2.8
+				_shoot_t = 0.8
 				FX.ring(global_position, 70.0, color, 0.35)
+				FX.shake(4.0)
+				for i in 8:
+					var b := _shoot(Vector2.from_angle(i * TAU / 8.0), 260.0, Color(0.35, 1.0, 0.45))
+					b.shape = "spike"
 				if dist < 70.0:
 					player.take_damage(1, dir)
 				return Vector2.ZERO
+			_wind = 0.5 if _phase_t < 0.5 else 0.0   # перед выходом земля дрожит
 			return dir * speed * (0.3 if _phase_t < 0.5 else 1.0)
 
 		"bot":
-			# Бот из ботнета: быстрый, мелкий, бежит стаей
+			# Бот: стая камикадзе, бьёт касанием
 			return (dir + Vector2.from_angle(_t * 4.0 + get_instance_id()) * 0.6).normalized() * speed
 
 		"ransomware":
-			# Вымогатель: медленные «замки», попадание шифрует оружие (нельзя сменить)
-			_shoot_t -= delta
-			if _shoot_t <= 0.0 and _can_see(player.global_position):
-				_shoot_t = 2.2
-				var b := _shoot(dir, 200.0, Color(1.0, 0.25, 0.45))
-				b.effect = "lock"
-				b.effect_time = 3.0
-				b.shape = "square"
-				b.radius = 8.0
-				Sfx.play("enemy_shoot")
+			# Крышка распахивается → самонаводящийся «замок», шифрует оружие
+			if _shoot_t <= 0.5 and _shoot_t > 0.0:
+				_wind = _shoot_t
+				_fire_anim = maxf(_fire_anim, 1.0 - _shoot_t / 0.5)
+				return Vector2.ZERO
+			if _shoot_t <= 0.0:
+				_wind = 0.0
+				_shoot_t = 2.6
+				if _can_see(player.global_position):
+					var b := _shoot(dir, 170.0, Color(1.0, 0.25, 0.45))
+					b.shape = "lock"
+					b.radius = 9.0
+					b.seek = 1.3
+					b.life = 3.0
+					b.effect = "lock"
+					b.effect_time = 3.0
+					Sfx.play("door", 0.2)
 			return dir.orthogonal() * _strafe * speed + (dir * speed * 0.5 if dist > 350.0 else Vector2.ZERO)
 
 		"turret":
-			# Сетевая турель: стоит на месте, очереди по 3 пули
-			_shoot_t -= delta
-			if _shoot_t <= 0.0 and _can_see(player.global_position):
-				_shoot_t = 2.0
-				for i in 3:
-					get_tree().create_timer(i * 0.15, false).timeout.connect(func():
-						if not dead and is_instance_valid(self):
-							var p2 := _player()
-							if p2 != null:
-								_shoot((p2.global_position - global_position).normalized(), 300.0))
-				Sfx.play("enemy_shoot")
+			# Стволы раскручиваются → очередь из 4 трассеров поочерёдно из двух стволов
+			if _shoot_t <= 0.4 and _shoot_t > 0.0:
+				_wind = _shoot_t
+			if _shoot_t <= 0.0:
+				_wind = 0.0
+				_shoot_t = 2.4
+				if _can_see(player.global_position):
+					for i in 4:
+						get_tree().create_timer(i * 0.12, false).timeout.connect(func():
+							if not dead and is_instance_valid(self):
+								var p2 := _player()
+								if p2 != null:
+									_fire_side = -_fire_side
+									var d2 := (p2.global_position - global_position).normalized()
+									var b := _shoot(d2, 360.0, Color(1.0, 0.9, 0.3))
+									b.shape = "tracer"
+									b.radius = 3.5
+									b.position += d2.orthogonal() * _fire_side * radius * 0.35)
+					Sfx.play("smg")
 			return Vector2.ZERO
 
 		"phantom":
-			# Фантом: исчезает и появляется рядом с игроком, сразу даёт очередь
+			# Телепорт к игроку → «крик»: веер волнистых пуль
 			_tele_t -= delta
+			if _wind > 0.0:
+				_wind -= delta
+				if _wind <= 0.0:
+					var aim := (player.global_position - global_position).normalized()
+					for a: float in [-30.0, -15.0, 0.0, 15.0, 30.0]:
+						var b := _shoot(aim.rotated(deg_to_rad(a)), 170.0, Color(0.6, 0.9, 1.0))
+						b.shape = "wave"
+						b.wobble = 14.0
+						b.life = 2.2
+					Sfx.play("enemy_shoot", 0.3)
+				return Vector2.ZERO
 			if _tele_t <= 0.0:
-				_tele_t = randf_range(2.2, 3.2)
-				var target := player.global_position + Vector2.from_angle(randf() * TAU) * randf_range(170.0, 240.0)
+				_tele_t = randf_range(2.6, 3.4)
+				var target := player.global_position + Vector2.from_angle(randf() * TAU) * randf_range(180.0, 250.0)
 				if room != null:
 					target = target.clamp(room.rect.position + Vector2(40, 40), room.rect.end - Vector2(40, 40))
 				FX.burst(global_position, color, 12, 160.0, 0.3)
@@ -334,27 +404,44 @@ func _ai(delta: float, player: Player) -> Vector2:
 				FX.burst(global_position, color, 12, 160.0, 0.3)
 				FX.flash(global_position, color, 60.0, 0.2)
 				Sfx.play("dash", 0.2)
-				var aim := (player.global_position - global_position).normalized()
-				for a: float in [-12.0, 0.0, 12.0]:
-					_shoot(aim.rotated(deg_to_rad(a)), 260.0, Color(0.6, 0.9, 1.0))
+				_wind = 0.35
 			return dir.orthogonal() * _strafe * speed * 0.6
 
 		"encryptor":
-			# Шифровальщик: держится позади и раз в 4 с ставит щиты союзникам рядом
-			_shoot_t -= delta
-			if _shoot_t <= 0.0:
-				_shoot_t = 4.0
-				for e in get_tree().get_nodes_in_group("enemies"):
-					if e != self and e.global_position.distance_to(global_position) < 260.0:
+			# Щиты союзникам раз в 5 с; ключи-руны: 3 на орбите → метает по одному
+			_tele_t -= delta
+			if _tele_t <= 0.0:
+				_tele_t = 5.0
+				for e in Global.game.enemies:
+					if is_instance_valid(e) and e != self and e.global_position.distance_to(global_position) < 260.0:
 						e.eshield = 12.0
 						FX.flash(e.global_position, Color(0.3, 1.0, 0.5), 50.0, 0.3)
 				FX.ring(global_position, 260.0, Color(0.3, 1.0, 0.5), 0.5)
 				Sfx.play("pickup", 0.1)
+			if _keys > 0:
+				_key_t -= delta
+				if _key_t <= 0.0:
+					_key_t = 0.28
+					_keys -= 1
+					var b := _shoot(dir, 250.0, Color(0.4, 1.0, 0.5))
+					b.shape = "key"
+					b.radius = 6.0
+					b.seek = 0.9
+					b.life = 2.5
+					Sfx.play("ui", 0.3)
+			elif _shoot_t <= 0.0 and _can_see(player.global_position):
+				_shoot_t = 3.4
+				_keys = 3
+				_key_t = 0.9
+				_wind = 0.9
+			if _wind > 0.0:
+				_wind -= delta
 			if dist < 300.0:
 				return -dir * speed
 			return dir.orthogonal() * _strafe * speed * 0.5
 
 		"glitch":
+			# Рывками телепортируется к игроку (цветные «призраки»), вплотную — взрыв осколками
 			if _arming:
 				_arm_t -= delta
 				if _arm_t <= 0.0:
@@ -364,6 +451,12 @@ func _ai(delta: float, player: Player) -> Vector2:
 				_arming = true
 				_arm_t = 0.55
 				return Vector2.ZERO
+			_tele_t -= delta
+			if _tele_t <= 0.0 and dist > 130.0:
+				_tele_t = 1.1
+				FX.burst(global_position, Color(1.0, 0.2, 0.4), 6, 90.0, 0.25, 3.0)
+				FX.burst(global_position, Color(0.2, 0.9, 1.0), 6, 90.0, 0.25, 3.0)
+				global_position += dir * 70.0
 			var jitter := Vector2(randf_range(-1, 1), randf_range(-1, 1)) * 0.6
 			return (dir + jitter).normalized() * speed
 	return Vector2.ZERO
@@ -375,6 +468,11 @@ func _glitch_explode(player: Player) -> void:
 		player.add_debuff("noise", 3.0)
 	FX.ring(global_position, 90.0, color)
 	FX.shockwave(global_position, 1.0)
+	for i in 8:
+		var b := _shoot(Vector2.from_angle(i * TAU / 8.0), 220.0, [Color(1, 0.2, 0.4), Color(0.2, 0.9, 1.0)][i % 2])
+		b.shape = "square"
+		b.radius = 4.0
+		b.life = 0.7
 	FX.light(global_position, color, 360.0, 1.5, 0.4)
 	FX.vibrate(40)
 	Sfx.play("explode")
@@ -417,26 +515,31 @@ func _shoot(dir: Vector2, spd: float, col := Color(0, 0, 0, 0), dmg := 1.0) -> B
 	var sector := ((Global.floor_num - 1) % 3) + 1
 	var b := Bullet.new()
 	var c := col
-	match sector:
-		1:
-			if c.a == 0.0:
-				c = Color(1.0, 0.55, 0.2)
-		2:
-			if c.a == 0.0:
-				c = Color(0.45, 1.0, 0.3)
-			b.effect = "slow"
-			b.effect_time = 1.2
-		3:
-			if c.a == 0.0:
-				c = Color(1.0, 0.3, 0.8)
-			b.shape = "diamond"
-			if kind != "boss":
-				b.seek = 0.9
+	if col.a == 0.0:
+		_apply_sector_style(b, sector)
+		c = b.color
 	b.setup(global_position + dir * (radius + 4.0), dir * spd * Global.diff("bullet"), dmg, c, 6.0, false)
 	if room != null and room.event == "mirror":
 		b.bounces = 1   # событие «Зеркало»
-	Global.game.entities.add_child(b)
+	# Добавляем отложенно: вызывающий код ещё настроит форму, дугу, шрапнель и т.п.
+	Global.game.entities.add_child.call_deferred(b)
 	return b
+
+
+## Стиль «обычных» пуль по сектору (для врагов без собственного снаряда, например босса).
+func _apply_sector_style(b: Bullet, sector: int) -> void:
+	match sector:
+		1:
+			b.color = Color(1.0, 0.55, 0.2)
+		2:
+			b.color = Color(0.45, 1.0, 0.3)
+			b.effect = "slow"
+			b.effect_time = 1.2
+		_:
+			b.color = Color(1.0, 0.3, 0.8)
+			b.shape = "diamond"
+			if kind != "boss":
+				b.seek = 0.9
 
 
 func take_damage(amount: float, dir := Vector2.ZERO) -> void:
@@ -535,7 +638,13 @@ func _draw() -> void:
 		draw_circle(Vector2.ZERO, radius * 1.05, Color(0, 0, 0, 0.45))
 	# Модель рисуется крупнее хитбокса (VIS), чтобы были видны детали
 	var squash := Vector2(1.0 + _pop * 0.25, 1.0 - _pop * 0.2) * VIS
-	draw_set_transform(Vector2.ZERO, 0.0, squash)
+	# Подготовка атаки: модель дрожит (баг приседает и трясётся)
+	var shake := Vector2.ZERO
+	if _wind > 0.0 and kind in ["bug", "rootkit", "trojan"]:
+		shake = Vector2(randf_range(-2, 2), randf_range(-2, 2))
+		if kind == "bug":
+			squash *= Vector2(1.15, 0.85)
+	draw_set_transform(shake, 0.0, squash)
 
 	var dark := color.darkened(0.82)
 	var mid := color.darkened(0.55)
@@ -564,6 +673,12 @@ func _draw() -> void:
 		"phantom": _m_phantom(col)
 		"encryptor": _m_encryptor(col, dark, mid)
 		"shard": _m_shard(col, dark)
+	# Кольцо-предупреждение: сжимается к моменту атаки
+	if _wind > 0.0 and kind != "glitch" and not burrowed:
+		var k := clampf(_wind / 0.6, 0.0, 1.0)
+		draw_arc(Vector2.ZERO, radius * (1.3 + k), 0, TAU, 28, Color(1.0, 0.3, 0.2, 0.75 * (1.0 - k) + 0.2), 2.5, true)
+	elif burrowed and _wind > 0.0:
+		draw_circle(Vector2.ZERO, radius * (1.0 + 0.3 * sin(_t * 30.0)), Color(color, 0.25))
 
 
 # ---------- Помощники ----------
@@ -623,7 +738,7 @@ func _m_bug(col: Color, dark: Color, mid: Color) -> void:
 	_orb(head, r * 0.42, dark, col)
 	var bite := 0.25 + 0.2 * sin(_t * 12.0)
 	for side: float in [-1.0, 1.0]:
-		draw_polyline(PackedVector2Array([head + _rot(Vector2(r * 0.3, side * r * 0.2)), head + _rot(Vector2(r * 0.65, side * r * bite)), head + _rot(Vector2(r * 0.8, side * r * 0.05))]), col, 2.0, true)
+		draw_polyline(PackedVector2Array([head + _rot(Vector2(r * 0.3, side * r * 0.2)), head + _rot(Vector2(r * 0.65, side * r * (bite + (0.3 if _wind > 0.0 else 0.0)))), head + _rot(Vector2(r * 0.8, side * r * 0.05))]), Color(1.0, 0.2, 0.1) if _wind > 0.0 else col, 2.0, true)
 		draw_polyline(PackedVector2Array([head + _rot(Vector2(r * 0.1, side * r * 0.25)), head + _rot(Vector2(r * 0.6, side * r * 0.8)), head + _rot(Vector2(r * 1.0, side * r * (0.7 + 0.1 * sin(_t * 5.0 + side))))]), Color(col, 0.8), 1.2, true)
 		draw_circle(head + _rot(Vector2(r * 0.15, side * r * 0.2)), 2.2, Color(1.0, 0.95, 0.4))
 
@@ -647,11 +762,14 @@ func _m_trojan(col: Color, dark: Color, mid: Color) -> void:
 	for i in 3:
 		draw_line(Vector2(body.position.x, body.position.y + 8 + i * 8), Vector2(body.end.x, body.position.y + 8 + i * 8), Color(dark, 0.9), 1.5)
 	draw_rect(body, col, false, 2.0)
-	# шея и голова коня
-	var neck := PackedVector2Array([Vector2(fx * r * 0.35, -r * 0.2), Vector2(fx * r * 0.75, -r * 1.05), Vector2(fx * r * 1.05, -r * 0.95), Vector2(fx * r * 0.8, -r * 0.2)])
+	# шея и голова коня (перед выстрелом конь вскидывает голову)
+	var rear := Vector2(-fx * _wind * 6.0, -_wind * 16.0)
+	var neck := PackedVector2Array([Vector2(fx * r * 0.35, -r * 0.2), Vector2(fx * r * 0.75, -r * 1.05) + rear, Vector2(fx * r * 1.05, -r * 0.95) + rear, Vector2(fx * r * 0.8, -r * 0.2)])
 	_poly(neck, mid, col, 2.0)
-	var head := PackedVector2Array([Vector2(fx * r * 0.7, -r * 1.25), Vector2(fx * r * 1.5, -r * 0.95), Vector2(fx * r * 1.45, -r * 0.65), Vector2(fx * r * 0.9, -r * 0.75)])
+	var head := PackedVector2Array([Vector2(fx * r * 0.7, -r * 1.25) + rear, Vector2(fx * r * 1.5, -r * 0.95) + rear, Vector2(fx * r * 1.45, -r * 0.65) + rear, Vector2(fx * r * 0.9, -r * 0.75) + rear])
 	_poly(head, mid, col, 2.0)
+	if _wind > 0.0:
+		draw_circle(Vector2(fx * r * 1.45, -r * 0.8) + rear, 6.0 + 6.0 * (1.0 - _wind / 0.55), Color(1.0, 0.5, 0.1, 0.6))
 	# грива
 	for i in 4:
 		var mp := Vector2(fx * (r * 0.62 + i * r * 0.1), -r * (0.35 + i * 0.22))
@@ -851,6 +969,11 @@ func _m_turret(col: Color, dark: Color, mid: Color) -> void:
 		var b1 := _rot(Vector2(r * 1.5 - recoil, side * r * 0.28))
 		draw_line(b0, b1, Color(0.15, 0.15, 0.2), 7.0)
 		draw_line(b0, b1, col, 2.0)
+	if _wind > 0.0:
+		for side: float in [-1.0, 1.0]:
+			var bc := _rot(Vector2(r * 1.2, side * r * 0.28))
+			var sp := Vector2.from_angle(_t * 40.0) * 4.0
+			draw_line(bc - sp, bc + sp, Color(1, 1, 0.6), 2.0)
 	_orb(Vector2.ZERO, r * 0.6, mid, col)
 	_eye(_face * 3.0, 3.5, Color(1.0, 0.3, 0.6), 0.4)
 
@@ -874,7 +997,11 @@ func _m_phantom(col: Color) -> void:
 	for ex: float in [-0.35, 0.35]:
 		draw_circle(Vector2(ex * r, -r * 0.15), r * 0.22, Color(0.02, 0.05, 0.1))
 		draw_circle(Vector2(ex * r, -r * 0.15) + _face * 2.0, r * 0.08, Color.WHITE)
-	draw_arc(Vector2(0, r * 0.3), r * 0.25, 0.2, PI - 0.2, 8, Color(0.02, 0.05, 0.1), 3.0)
+	if _wind > 0.0:
+		draw_circle(Vector2(0, r * 0.3), r * (0.2 + 0.25 * (1.0 - _wind / 0.35)), Color(0.02, 0.05, 0.1))
+		draw_arc(Vector2(0, r * 0.3), r * 0.6, 0, TAU, 16, Color(col, 0.5), 2.0, true)
+	else:
+		draw_arc(Vector2(0, r * 0.3), r * 0.25, 0.2, PI - 0.2, 8, Color(0.02, 0.05, 0.1), 3.0)
 
 
 ## Шифровальщик — парящий замок с вращающимися рунами-ключами.
@@ -884,7 +1011,8 @@ func _m_encryptor(col: Color, dark: Color, mid: Color) -> void:
 	for i in 4:
 		var a := _t * 1.5 + i * TAU / 4.0
 		var kp := bob + Vector2.from_angle(a) * r * 1.6
-		draw_circle(kp, 4.0, Color(col, 0.8))
+		var charged := i < _keys
+		draw_circle(kp, 6.0 if charged else 4.0, Color(col, 1.0 if charged else 0.5))
 		draw_line(kp, kp + Vector2.from_angle(a + PI / 2) * 9.0, Color(col, 0.8), 2.0)
 		draw_line(kp + Vector2.from_angle(a + PI / 2) * 6.0, kp + Vector2.from_angle(a + PI / 2) * 6.0 + Vector2.from_angle(a) * 3.0, Color(col, 0.8), 2.0)
 	draw_arc(bob + Vector2(0, -r * 0.3), r * 0.55, PI, TAU, 16, col, 4.0, true)

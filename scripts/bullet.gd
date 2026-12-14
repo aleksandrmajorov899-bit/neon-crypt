@@ -20,6 +20,18 @@ var effect_time := 1.5
 var shape := "round"  # round / diamond / square — у каждого сектора свой вид вражеских пуль
 var seek := 0.0       # сила наведения вражеской пули на игрока (рад/с)
 var chaos := false    # синергия «Луч хаоса»
+# --- Особые снаряды врагов ---
+var wobble := 0.0     # амплитуда «волны» (пули Фантома летят змейкой)
+var wobble_freq := 9.0
+var shrapnel := 0     # ядро Трояна: при ударе разлетается на N осколков
+var lob := false      # плевок Червя: летит по дуге к точке, игнорируя всё в полёте
+var lob_from := Vector2.ZERO
+var lob_to := Vector2.ZERO
+var lob_time := 0.9
+var lob_radius := 46.0
+var _lob_t := 0.0
+var _t := 0.0
+const ANIMATED := ["cannon", "glob", "key", "drill", "wave", "lock"]
 var _dead := false
 var _home: Node2D = null
 var _home_t := 0.0
@@ -52,11 +64,28 @@ func _ready() -> void:
 		collision_mask = 1 | 2       # стены + игрок
 		add_to_group("enemy_bullets")
 	body_entered.connect(_on_body_entered)
+	if lob:
+		set_deferred("monitoring", false)   # в полёте по дуге ни с чем не сталкивается
 	# Неоновый ореол вокруг пули
 	add_child(FX.make_glow(Color(color, 0.7), radius * (5.0 if explode_radius > 0.0 else 3.5)))
 
 
 func _physics_process(delta: float) -> void:
+	_t += delta
+	if shape in ANIMATED:
+		queue_redraw()
+	# Плевок по дуге: движется от старта к цели, урон — только при приземлении
+	if lob:
+		_lob_t += delta
+		global_position = lob_from.lerp(lob_to, minf(1.0, _lob_t / lob_time))
+		rotation = 0.0
+		if _lob_t >= lob_time:
+			_land()
+		return
+	# Волна: смещаем пулю поперёк направления по синусоиде
+	if wobble > 0.0:
+		var perp := velocity.normalized().orthogonal()
+		position += perp * (sin((_t) * wobble_freq) - sin((_t - delta) * wobble_freq)) * wobble
 	# Вражеские пули 3-го сектора слегка доворачивают к игроку
 	if seek > 0.0 and Global.game != null:
 		var p: Player = Global.game.player
@@ -102,6 +131,8 @@ func _physics_process(delta: float) -> void:
 	if life <= 0.0:
 		if explode_radius > 0.0:
 			_explode()
+		if shrapnel > 0:
+			_burst_shrapnel()
 		queue_free()
 
 
@@ -118,6 +149,8 @@ func _on_body_entered(body: Node) -> void:
 		FX.burst(global_position, color, 5, 140.0, 0.2, 2.5)
 		return
 	_dead = true
+	if shrapnel > 0:
+		call_deferred("_burst_shrapnel")
 	if explode_radius > 0.0:
 		_explode()
 	elif body.has_method("take_damage"):
@@ -130,6 +163,39 @@ func _on_body_entered(body: Node) -> void:
 			_split()
 	FX.burst(global_position, color, 7, 160.0, 0.25, 2.5)
 	FX.flash(global_position, color, radius * 5.0, 0.12)
+	queue_free()
+
+
+## Ядро Трояна разлетается шрапнелью.
+func _burst_shrapnel() -> void:
+	var n := shrapnel
+	shrapnel = 0
+	for i in n:
+		var dir := Vector2.from_angle(i * TAU / n + randf() * 0.3)
+		var b := Bullet.new().setup(global_position + dir * 8.0, dir * 230.0, 1.0, color, 3.5, false)
+		b.life = 0.6
+		Global.game.entities.add_child(b)
+	FX.burst(global_position, Color(1.0, 0.6, 0.2), 12, 200.0, 0.3, 3.0)
+	FX.flash(global_position, Color(1.0, 0.6, 0.2), 50.0, 0.2)
+
+
+## Приземление кислотного плевка: урон по площади и лужа коррозии.
+func _land() -> void:
+	if _dead:
+		return
+	_dead = true
+	var p: Player = Global.game.player
+	if p != null and not p.dead and p.global_position.distance_to(global_position) < lob_radius:
+		p.take_damage(damage, (p.global_position - global_position).normalized())
+		p.add_debuff("slow", 1.5)
+	var pool := Hazards.AcidPool.new()
+	pool.radius = lob_radius * 0.8
+	pool.lifetime = 3.0
+	pool.position = global_position
+	Global.game.entities.add_child(pool)
+	FX.burst(global_position, color, 14, 180.0, 0.35, 3.0)
+	FX.ring(global_position, lob_radius, color, 0.3)
+	Sfx.play("hit", 0.3)
 	queue_free()
 
 
@@ -174,6 +240,57 @@ func _draw() -> void:
 	draw_line(Vector2(-tail, 0), Vector2.ZERO, Color(color, 0.35), radius * 1.6)
 	draw_line(Vector2(-tail * 0.5, 0), Vector2.ZERO, Color(color, 0.8), radius * 1.1)
 	match shape:
+		"cannon":   # тяжёлое ядро: дымный след, раскалённая сердцевина
+			for i in 3:
+				draw_circle(Vector2(-radius * (1.6 + i * 1.3), sin(_t * 9.0 + i) * 2.0), radius * (0.8 - i * 0.2), Color(0.5, 0.5, 0.55, 0.35 - i * 0.1))
+			draw_circle(Vector2.ZERO, radius, Color(0.15, 0.1, 0.08))
+			draw_arc(Vector2.ZERO, radius, 0, TAU, 16, color, 2.5, true)
+			draw_circle(Vector2.ZERO, radius * (0.45 + 0.1 * sin(_t * 20.0)), Color(1.0, 0.8, 0.4))
+			return
+		"glob":     # кислотная капля по дуге: тень на земле и сама капля в воздухе
+			var k := minf(1.0, _lob_t / lob_time)
+			var h := sin(k * PI) * 90.0
+			draw_circle(Vector2.ZERO, radius * (0.6 + 0.6 * k), Color(0, 0, 0, 0.35))
+			draw_arc(Vector2.ZERO, lob_radius, 0, TAU, 24, Color(color, 0.25 + 0.4 * k), 1.5, true)
+			var bc := Vector2(0, -h)
+			draw_circle(bc, radius * 1.3, Color(color, 0.85))
+			draw_circle(bc + Vector2(-radius * 0.4, -radius * 0.4), radius * 0.4, Color(1, 1, 1, 0.6))
+			draw_circle(bc + Vector2(0, radius * 1.3 + sin(_t * 12.0) * 2.0), radius * 0.4, Color(color, 0.7))
+			return
+		"tracer":   # длинный тонкий трассер
+			draw_line(Vector2(-tail * 2.5, 0), Vector2.ZERO, Color(color, 0.4), radius * 0.9)
+			draw_line(Vector2(-tail, 0), Vector2.ZERO, Color(1, 1, 1, 0.9), radius * 0.5)
+			draw_circle(Vector2.ZERO, radius * 0.7, Color.WHITE)
+			return
+		"wave":     # призрачный «крик»
+			draw_circle(Vector2.ZERO, radius * 1.2, Color(color, 0.35))
+			draw_arc(Vector2.ZERO, radius * (1.4 + 0.3 * sin(_t * 15.0)), 0, TAU, 16, Color(color, 0.8), 1.5, true)
+			draw_circle(Vector2.ZERO, radius * 0.5, Color.WHITE)
+			return
+		"lock":     # замок-ловушка
+			draw_set_transform(Vector2.ZERO, -rotation + sin(_t * 6.0) * 0.3, Vector2.ONE)
+			draw_arc(Vector2(0, -radius * 0.4), radius * 0.6, PI, TAU, 10, color, 2.5, true)
+			draw_rect(Rect2(-radius, -radius * 0.4, radius * 2, radius * 1.5), color)
+			draw_circle(Vector2(0, radius * 0.3), radius * 0.25, Color.BLACK)
+			return
+		"key":      # вращающийся ключ
+			draw_set_transform(Vector2.ZERO, _t * 12.0, Vector2.ONE)
+			draw_arc(Vector2(-radius, 0), radius * 0.6, 0, TAU, 12, color, 2.5, true)
+			draw_line(Vector2(-radius * 0.4, 0), Vector2(radius * 1.4, 0), color, 2.5)
+			draw_line(Vector2(radius, 0), Vector2(radius, radius * 0.6), color, 2.0)
+			draw_line(Vector2(radius * 1.4, 0), Vector2(radius * 1.4, radius * 0.6), color, 2.0)
+			return
+		"spike":    # шип руткита
+			draw_colored_polygon(PackedVector2Array([Vector2(radius * 1.8, 0), Vector2(-radius, -radius * 0.7), Vector2(-radius * 0.4, 0), Vector2(-radius, radius * 0.7)]), color)
+			draw_line(Vector2(-radius * 0.4, 0), Vector2(radius * 1.5, 0), Color.WHITE, 1.5)
+			return
+		"drill":    # вращающееся сверло
+			draw_colored_polygon(PackedVector2Array([Vector2(radius * 1.8, 0), Vector2(-radius, -radius), Vector2(-radius, radius)]), Color(0.3, 0.35, 0.4))
+			for i in 3:
+				var x := -radius + fmod(_t * 40.0 + i * radius, radius * 2.6)
+				var w := radius * (1.0 - (x + radius) / (radius * 2.8))
+				draw_line(Vector2(x, -w), Vector2(x + 3, w), color, 1.5)
+			return
 		"diamond":
 			var r := radius * 1.3
 			draw_colored_polygon(PackedVector2Array([Vector2(r, 0), Vector2(0, r * 0.7), Vector2(-r, 0), Vector2(0, -r * 0.7)]), color)
