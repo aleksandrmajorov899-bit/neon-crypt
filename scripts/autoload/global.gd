@@ -101,7 +101,7 @@ var shockwaves_on := true    # ударные волны (искажение э�
 var damage_numbers := true   # цифры урона
 var button_scale := 1.0      # размер сенсорных кнопок 0.8..1.4
 var button_alpha := 0.85     # непрозрачность сенсорных кнопок
-var camera_zoom := 1.2       # масштаб камеры (больше — ближе)
+var camera_zoom := 1.35      # масштаб камеры (больше — ближе)
 var fps_limit := 60          # 30 / 60 / 0 (без ограничения)
 var aim_assist := true       # автоприцел на телефоне
 var story_seen := false      # предыстория уже показана
@@ -139,6 +139,9 @@ func _ready() -> void:
 	if OS.has_feature("web") and DisplayServer.is_touchscreen_available():
 		_setup_rotate_hint()
 	# Режим автотеста для разработчика: godot --path . -- --autotest
+	if "--gallery" in OS.get_cmdline_user_args():
+		autotest = true
+		add_child(load("res://tests/gallery.gd").new())
 	if "--uishots5" in OS.get_cmdline_user_args():
 		autotest = true
 		add_child(load("res://tests/ui_shots5.gd").new())

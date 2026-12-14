@@ -700,7 +700,7 @@ func _draw() -> void:
 	# Тень
 	draw_set_transform(Vector2(0, 15), 0.0, Vector2(1.0, 0.45))
 	draw_circle(Vector2.ZERO, RADIUS * 1.1, Color(0, 0, 0, 0.45))
-	draw_set_transform(bob, tilt, Vector2.ONE)
+	draw_set_transform(bob, tilt, Vector2.ONE * 1.3)   # модель крупнее хитбокса — видны детали
 
 	# Щит — вращающиеся сегменты
 	if shield > 0:
@@ -708,33 +708,117 @@ func _draw() -> void:
 			var a := _anim * 1.6 + i * TAU / max_shield
 			draw_arc(Vector2.ZERO, RADIUS + 8.0, a, a + TAU / max_shield * 0.7, 10, Color(0.55, 0.8, 1.0, 0.75), 2.5, true)
 
-	# Корпус: внешний шестиугольник, броня, ядро
-	var outer := _hex(Vector2.ZERO, RADIUS)
-	draw_colored_polygon(outer, Color(0.02, 0.08, 0.13))
-	var inner := _hex(Vector2.ZERO, RADIUS * 0.62)
-	draw_colored_polygon(inner, Color(0.05, 0.2, 0.28))
-	outer.append(outer[0])
-	draw_polyline(outer, col, 2.5, true)
-	var core_r := 3.5 + sin(_anim * 6.0) * 0.8
-	draw_circle(Vector2.ZERO, core_r + 2.0, Color(col, 0.35))
-	draw_circle(Vector2.ZERO, core_r, Color.WHITE)
-
-	# Визор смотрит в сторону прицела
-	var side := aim_dir.orthogonal()
-	var v0 := aim_dir * 6.0
-	draw_line(v0 + side * 7.0, v0 - side * 7.0, Color(col, 0.4), 6.0, true)
-	draw_line(v0 + side * 6.0, v0 - side * 6.0, Color.WHITE, 2.5, true)
+	# Модель героя — у каждого своя (см. _model_*)
+	match Global.hero:
+		"scanner": _model_scanner(col)
+		"wall": _model_wall(col)
+		_: _model_neon(col)
 
 	# Оружие — у каждого своя форма
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * 1.3)
 	_draw_weapon()
 
 	# Удар мечом — дуга
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if _slash_t > 0.0:
 		var a := _slash_dir.angle()
 		var alpha := _slash_t / 0.18
 		draw_arc(Vector2.ZERO, _slash_range, a - deg_to_rad(75), a + deg_to_rad(75), 28, Color(0.5, 1.0, 0.5, alpha), 10.0 * alpha + 2.0, true)
 		draw_arc(Vector2.ZERO, _slash_range * 0.8, a - deg_to_rad(60), a + deg_to_rad(60), 24, Color(1, 1, 1, alpha * 0.7), 3.0, true)
+
+
+## NEON-1: робот-шестигранник — наплечники, антенна, сопла, ядро, визор.
+func _model_neon(col: Color) -> void:
+	var side := aim_dir.orthogonal()
+	# сопла сзади
+	for k: float in [-1.0, 1.0]:
+		var n := -aim_dir * RADIUS * 0.8 + side * k * 6.0
+		draw_rect(Rect2(n - Vector2(3, 3), Vector2(6, 6)), Color(0.1, 0.2, 0.25))
+		if velocity.length() > 30.0:
+			draw_circle(n - aim_dir * 4.0, 3.0 + randf() * 2.0, Color(0.5, 0.9, 1.0, 0.7))
+	# наплечники
+	for k: float in [-1.0, 1.0]:
+		var sp := side * k * RADIUS * 0.95
+		draw_colored_polygon(PackedVector2Array([sp + aim_dir * 6, sp + side * k * 6, sp - aim_dir * 6, sp - side * k * 2]), Color(0.05, 0.18, 0.24))
+		draw_polyline(PackedVector2Array([sp + aim_dir * 6, sp + side * k * 6, sp - aim_dir * 6]), col, 1.5, true)
+	var outer := _hex(Vector2.ZERO, RADIUS)
+	draw_colored_polygon(outer, Color(0.02, 0.08, 0.13))
+	draw_colored_polygon(_hex(Vector2(0, -2), RADIUS * 0.8), Color(0.04, 0.13, 0.19))
+	draw_colored_polygon(_hex(Vector2.ZERO, RADIUS * 0.55), Color(0.05, 0.22, 0.3))
+	outer.append(outer[0])
+	draw_polyline(outer, col, 2.5, true)
+	# антенна
+	var ant := -aim_dir * 4.0 - side * 9.0
+	draw_line(ant, ant + Vector2(0, -14), Color(col, 0.8), 1.5)
+	draw_circle(ant + Vector2(0, -14), 2.0 + sin(_anim * 6.0), Color.WHITE)
+	# ядро и визор
+	var core_r := 3.5 + sin(_anim * 6.0) * 0.8
+	draw_circle(Vector2.ZERO, core_r + 2.0, Color(col, 0.35))
+	draw_circle(Vector2.ZERO, core_r, Color.WHITE)
+	var v0 := aim_dir * 7.0
+	draw_line(v0 + side * 8.0, v0 - side * 8.0, Color(col, 0.4), 7.0, true)
+	draw_line(v0 + side * 6.5, v0 - side * 6.5, Color.WHITE, 2.5, true)
+
+
+## СКАНЕР: парящий дрон — ромб, вращающаяся тарелка-радар, стабилизаторы, луч сканирования.
+func _model_scanner(col: Color) -> void:
+	var side := aim_dir.orthogonal()
+	# стабилизаторы
+	for k: float in [-1.0, 1.0]:
+		var f0 := side * k * RADIUS * 0.6
+		draw_polyline(PackedVector2Array([f0, f0 + side * k * 10.0 + Vector2(0, 6), f0 + side * k * 6.0 + Vector2(0, 12)]), Color(col, 0.8), 2.0, true)
+	# корпус-ромб
+	var body := PackedVector2Array([aim_dir * RADIUS * 1.2, side * RADIUS * 0.75, -aim_dir * RADIUS * 0.9, -side * RADIUS * 0.75])
+	draw_colored_polygon(body, Color(0.06, 0.1, 0.02))
+	draw_colored_polygon(PackedVector2Array([aim_dir * RADIUS * 0.8, side * RADIUS * 0.45, -aim_dir * RADIUS * 0.5, -side * RADIUS * 0.45]), Color(0.12, 0.2, 0.04))
+	body.append(body[0])
+	draw_polyline(body, col, 2.5, true)
+	# тарелка-радар
+	var dish_c := -aim_dir * 3.0 + Vector2(0, -8)
+	var da := _anim * 3.0
+	draw_arc(dish_c, 9.0, da, da + PI, 12, col, 2.5, true)
+	draw_line(dish_c, dish_c + Vector2.from_angle(da + PI / 2) * 9.0, Color(col, 0.8), 1.5)
+	draw_circle(dish_c, 2.0, Color.WHITE)
+	# глаз-объектив
+	draw_circle(aim_dir * 6.0, 4.5, Color(0.02, 0.05, 0.0))
+	draw_circle(aim_dir * 6.0, 3.0, col)
+	draw_circle(aim_dir * 7.0, 1.2, Color.WHITE)
+	# луч сканирования (конус)
+	var a0 := aim_dir.angle()
+	var sweep := sin(_anim * 3.0) * 0.4
+	draw_line(aim_dir * 8.0, aim_dir * 8.0 + Vector2.from_angle(a0 + sweep) * 40.0, Color(col, 0.18), 6.0)
+
+
+## БРАНДМАУЭР: тяжёлый танк — гусеницы, броневой корпус, щит-пластина перед собой, шлем.
+func _model_wall(col: Color) -> void:
+	var side := aim_dir.orthogonal()
+	var r := RADIUS * 1.15
+	# гусеницы (траки бегут при движении)
+	var roll := _anim * 30.0 * (velocity.length() / SPEED)
+	for k: float in [-1.0, 1.0]:
+		var tc := side * k * r * 0.85
+		var tr := PackedVector2Array([tc + aim_dir * r * 0.9 + side * k * 4, tc + aim_dir * r * 0.9 - side * k * 4, tc - aim_dir * r * 0.9 - side * k * 4, tc - aim_dir * r * 0.9 + side * k * 4])
+		draw_colored_polygon(tr, Color(0.08, 0.06, 0.04))
+		for i in 5:
+			var t := fmod(roll + i * 4.0, 20.0) / 20.0
+			var p := tc + aim_dir * lerpf(r * 0.85, -r * 0.85, t)
+			draw_line(p - side * 4, p + side * 4, Color(col, 0.6), 1.5)
+	# корпус
+	var hull := PackedVector2Array([aim_dir * r * 0.8 + side * r * 0.65, aim_dir * r * 0.8 - side * r * 0.65, -aim_dir * r * 0.8 - side * r * 0.7, -aim_dir * r * 0.8 + side * r * 0.7])
+	draw_colored_polygon(hull, Color(0.12, 0.06, 0.02))
+	hull.append(hull[0])
+	draw_polyline(hull, col, 2.5, true)
+	for k: float in [-1.0, 1.0]:
+		draw_circle(-aim_dir * r * 0.5 + side * k * r * 0.45, 1.8, Color(col, 0.8))
+	# шлем-купол
+	draw_circle(-aim_dir * 2.0, r * 0.45, Color(0.18, 0.09, 0.03))
+	draw_arc(-aim_dir * 2.0, r * 0.45, 0, TAU, 20, col, 2.0, true)
+	draw_line(aim_dir * 2.0 + side * 5.0, aim_dir * 2.0 - side * 5.0, Color(1.0, 0.9, 0.6), 3.0)
+	# щит-пластина перед собой (по направлению прицела)
+	var sc := aim_dir * r * 1.05
+	var shield := PackedVector2Array([sc + side * r * 0.9, sc + aim_dir * 5 + side * r * 0.5, sc + aim_dir * 6, sc + aim_dir * 5 - side * r * 0.5, sc - side * r * 0.9])
+	draw_polyline(shield, Color(col, 0.35), 7.0, true)
+	draw_polyline(shield, col, 2.5, true)
 
 
 func _draw_weapon() -> void:

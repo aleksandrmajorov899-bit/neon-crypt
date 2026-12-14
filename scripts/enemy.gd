@@ -55,11 +55,15 @@ var display_name := ""         # имя для полосы здоровья (б
 var burrowed := false          # руткит под землёй: неуязвим и невидим для прицела
 var _phase_t := 2.5
 var _aim_lock := Vector2.ZERO  # кейлоггер: зафиксированное направление выстрела
+var _aim_len := 400.0
 var _trail_t := 0.0
 var event_boost := 1.0         # событие «Перегрузка»: быстрее и чаще стреляют
 var _burn_t := 0.0             # статусы от оружия игрока
 var _burn_tick := 0.0
 var _freeze_t := 0.0
+var _face := Vector2.RIGHT     # куда «смотрит» модель (плавно)
+const VIS := 1.3               # масштаб отрисовки модели относительно хитбокса
+var _fire_anim := 0.0          # анимация выстрела (пасть/крышка/отдача)
 
 
 ## Статусы от перков: burn — горение, freeze — заморозка.
@@ -170,6 +174,13 @@ func _physics_process(delta: float) -> void:
 		_knock = Vector2.ZERO
 		velocity = Vector2.ZERO
 	move_and_slide()
+	# Куда смотрит модель: на игрока, если он есть, иначе по движению
+	var look_dir := velocity
+	if player != null:
+		look_dir = player.global_position - global_position
+	if look_dir.length() > 1.0:
+		_face = _face.lerp(look_dir.normalized(), minf(1.0, delta * 8.0)).normalized()
+	_fire_anim = maxf(0.0, _fire_anim - delta * 4.0)
 
 	# Урон касанием
 	if player != null and contact_damage > 0 and not dead and not burrowed:
@@ -193,7 +204,7 @@ func _ai(delta: float, player: Player) -> Vector2:
 			if _shoot_t <= 0.0 and _can_see(player.global_position):
 				_shoot_t = 1.7 if Global.floor_num == 1 else 1.35
 				if Global.floor_num >= 2:
-					for a in [-15.0, 0.0, 15.0]:
+					for a: float in [-15.0, 0.0, 15.0]:
 						_shoot(dir.rotated(deg_to_rad(a)), 250.0)
 				else:
 					_shoot(dir, 240.0)
@@ -229,7 +240,7 @@ func _ai(delta: float, player: Player) -> Vector2:
 			_shoot_t -= delta
 			if _shoot_t <= 0.0 and _can_see(player.global_position):
 				_shoot_t = 1.3
-				for a in [-8.0, 8.0]:
+				for a: float in [-8.0, 8.0]:
 					_shoot(dir.rotated(deg_to_rad(a)), 280.0, Color(1.0, 0.3, 0.5))
 				Sfx.play("enemy_shoot")
 			var want := 240.0
@@ -241,6 +252,10 @@ func _ai(delta: float, player: Player) -> Vector2:
 			if _shoot_t < 0.9:
 				if _shoot_t > 0.25:
 					_aim_lock = dir   # прицел следит за игроком, в последние 0.25 с — фиксируется
+					# длина луча — до стены (луч не проходит сквозь стены)
+					var q := PhysicsRayQueryParameters2D.create(global_position, global_position + dir * 900.0, 1)
+					var hit := get_world_2d().direct_space_state.intersect_ray(q)
+					_aim_len = 900.0 if hit.is_empty() else global_position.distance_to(hit["position"])
 				if _shoot_t <= 0.0:
 					_shoot_t = 2.8
 					_shoot(_aim_lock, 720.0, Color(1.0, 0.3, 0.2), 2.0)
@@ -320,7 +335,7 @@ func _ai(delta: float, player: Player) -> Vector2:
 				FX.flash(global_position, color, 60.0, 0.2)
 				Sfx.play("dash", 0.2)
 				var aim := (player.global_position - global_position).normalized()
-				for a in [-12.0, 0.0, 12.0]:
+				for a: float in [-12.0, 0.0, 12.0]:
 					_shoot(aim.rotated(deg_to_rad(a)), 260.0, Color(0.6, 0.9, 1.0))
 			return dir.orthogonal() * _strafe * speed * 0.6
 
@@ -398,6 +413,7 @@ func _can_see(to: Vector2) -> bool:
 ## Выстрел врага. Вид и свойства пули зависят от сектора:
 ##   1 — оранжевые шары; 2 — кислотные (замедляют); 3 — пурпурные ромбы с лёгким наведением.
 func _shoot(dir: Vector2, spd: float, col := Color(0, 0, 0, 0), dmg := 1.0) -> Bullet:
+	_fire_anim = 1.0
 	var sector := ((Global.floor_num - 1) % 3) + 1
 	var b := Bullet.new()
 	var c := col
@@ -502,6 +518,9 @@ func _spawn_pickup(pickup_kind: String, value: int) -> void:
 
 
 # ---------- Отрисовка ----------
+## Все модели рисуются кодом в одном стиле: тёмная заливка тела, более светлая «верхняя»
+## половина (объём), неоновый контур, блики и светящиеся глаза. У каждого вируса — свой
+## узнаваемый силуэт и анимации (лапы, колёса, пасть, крышка, винт, сверло).
 func _draw() -> void:
 	var col := color.lerp(Color.WHITE, _flash)
 	if _freeze_t > 0.0:
@@ -511,185 +530,381 @@ func _draw() -> void:
 	_glow.modulate = Color(col, 0.45 + 0.35 * _flash)
 
 	# Тень
-	draw_set_transform(Vector2(0, radius * 0.9), 0.0, Vector2(1.0, 0.4))
-	draw_circle(Vector2.ZERO, radius * 1.05, Color(0, 0, 0, 0.45))
-	# «Сплющивание» при попадании
-	var squash := Vector2(1.0 + _pop * 0.25, 1.0 - _pop * 0.2)
+	if kind != "phantom":
+		draw_set_transform(Vector2(0, radius * 0.95), 0.0, Vector2(1.0, 0.38))
+		draw_circle(Vector2.ZERO, radius * 1.05, Color(0, 0, 0, 0.45))
+	# Модель рисуется крупнее хитбокса (VIS), чтобы были видны детали
+	var squash := Vector2(1.0 + _pop * 0.25, 1.0 - _pop * 0.2) * VIS
 	draw_set_transform(Vector2.ZERO, 0.0, squash)
 
-	var dark := color.darkened(0.85)
-	# Аура элиты и щит шифровальщика
+	var dark := color.darkened(0.82)
+	var mid := color.darkened(0.55)
 	if elite:
 		var a := _t * 2.0
-		draw_arc(Vector2.ZERO, radius * 1.6, a, a + PI * 0.8, 16, Color(1.0, 0.85, 0.3, 0.9), 3.0, true)
-		draw_arc(Vector2.ZERO, radius * 1.6, a + PI, a + PI * 1.8, 16, Color(1.0, 0.85, 0.3, 0.9), 3.0, true)
+		for i in 3:
+			draw_arc(Vector2.ZERO, radius * 1.65, a + i * TAU / 3.0, a + i * TAU / 3.0 + 1.3, 14, Color(1.0, 0.85, 0.3, 0.9), 3.0, true)
+		draw_colored_polygon(PackedVector2Array([Vector2(-6, -radius * 1.9), Vector2(0, -radius * 1.55), Vector2(6, -radius * 1.9), Vector2(3, -radius * 2.2), Vector2(0, -radius * 1.9), Vector2(-3, -radius * 2.2)]), Color(1.0, 0.85, 0.3))
 	if eshield > 0.0:
 		var pts := PackedVector2Array()
 		for i in 7:
-			pts.append(Vector2.from_angle(i * TAU / 6.0 + _t) * radius * 1.35)
-		draw_polyline(pts, Color(0.3, 1.0, 0.5, 0.8), 2.5, true)
+			pts.append(Vector2.from_angle(i * TAU / 6.0 + _t) * radius * 1.4)
+		draw_colored_polygon(pts, Color(0.3, 1.0, 0.5, 0.1))
+		draw_polyline(pts, Color(0.3, 1.0, 0.5, 0.85), 2.5, true)
+
 	match kind:
-		"bug":
-			_draw_bug(col, dark)
-		"trojan":
-			_draw_trojan(col, dark)
-		"worm":
-			_draw_worm(col, dark)
-		"glitch":
-			_draw_glitch(col)
-		"keylogger":
-			# корпус-«клавиша» и лазерный прицел
-			draw_rect(Rect2(-radius, -radius * 0.7, radius * 2, radius * 1.4), dark)
-			draw_rect(Rect2(-radius, -radius * 0.7, radius * 2, radius * 1.4), col, false, 2.5)
-			draw_rect(Rect2(-radius * 0.5, -radius * 0.25, radius, radius * 0.5), Color(col, 0.7))
-			if _shoot_t < 0.9 and _shoot_t > 0.0:
-				var locked := _shoot_t <= 0.25
-				draw_line(Vector2.ZERO, _aim_lock * 900.0, Color(1, 0.1, 0.1, 0.9 if locked else 0.35), 3.0 if locked else 1.5)
-		"rootkit":
-			if burrowed:
-				# под землёй: только бугор и трещины
-				draw_arc(Vector2.ZERO, radius * 1.2, 0, TAU, 16, Color(col, 0.35), 2.0, true)
-				for i in 4:
-					var a := i * TAU / 4.0 + _t
-					draw_line(Vector2.from_angle(a) * 6.0, Vector2.from_angle(a + 0.3) * radius * 1.3, Color(col, 0.4), 1.5)
-			else:
-				var pts := PackedVector2Array()
-				for i in 5:
-					pts.append(Vector2.from_angle(-PI / 2 + i * TAU / 5.0) * radius)
-				draw_colored_polygon(pts, dark)
-				pts.append(pts[0])
-				draw_polyline(pts, col, 2.5, true)
-				draw_circle(Vector2.ZERO, 4.0, col)
-		"bot":
-			draw_circle(Vector2.ZERO, radius, dark)
-			draw_arc(Vector2.ZERO, radius, 0, TAU, 12, col, 2.0, true)
-			draw_circle(Vector2.ZERO, 2.5, Color.WHITE)
-		"ransomware":
-			# сундук с замком
-			draw_rect(Rect2(-radius, -radius * 0.4, radius * 2, radius * 1.3), dark)
-			draw_rect(Rect2(-radius, -radius * 0.4, radius * 2, radius * 1.3), col, false, 2.5)
-			draw_arc(Vector2(0, -radius * 0.4), radius * 0.55, PI, TAU, 12, col, 3.0, true)
-			draw_circle(Vector2(0, radius * 0.2), 4.0, Color.WHITE)
-			draw_line(Vector2(0, radius * 0.2), Vector2(0, radius * 0.6), Color.WHITE, 2.0)
-		"turret":
-			var p := _player()
-			var aim := Vector2.RIGHT
-			if p != null:
-				aim = (p.global_position - global_position).normalized()
-			var hex := PackedVector2Array()
-			for i in 7:
-				hex.append(Vector2.from_angle(i * TAU / 6.0) * radius)
-			draw_colored_polygon(hex, dark)
-			draw_polyline(hex, col, 2.5, true)
-			draw_line(Vector2.ZERO, aim * radius * 1.4, col, 6.0)
-			draw_circle(Vector2.ZERO, 5.0, Color.WHITE)
-		"phantom":
-			var f := Vector2.RIGHT.rotated(_t * 0.5)
-			var tri := PackedVector2Array([f * radius * 1.3, f.rotated(2.4) * radius, f.rotated(-2.4) * radius])
-			draw_colored_polygon(tri, Color(col, 0.25 + 0.15 * sin(_t * 6.0)))
-			tri.append(tri[0])
-			draw_polyline(tri, Color(col, 0.9), 2.0, true)
-			draw_circle(Vector2.ZERO, 4.0, Color.WHITE)
-		"encryptor":
-			draw_rect(Rect2(-radius * 0.8, -radius * 0.3, radius * 1.6, radius * 1.2), dark)
-			draw_rect(Rect2(-radius * 0.8, -radius * 0.3, radius * 1.6, radius * 1.2), col, false, 2.5)
-			draw_arc(Vector2(0, -radius * 0.3), radius * 0.5, PI, TAU, 12, col, 3.0, true)
-			draw_circle(Vector2(0, radius * 0.2), 3.0, Color.WHITE)
-		"shard":
-			var pts := PackedVector2Array()
-			for i in 3:
-				pts.append(Vector2.from_angle(_t * 3.0 + i * TAU / 3.0) * radius * 1.2)
-			draw_colored_polygon(pts, dark)
-			pts.append(pts[0])
-			draw_polyline(pts, col, 3.0, true)
-			draw_circle(Vector2.ZERO, 5.0 + sin(_t * 10.0) * 1.5, Color.WHITE)
+		"bug": _m_bug(col, dark, mid)
+		"trojan": _m_trojan(col, dark, mid)
+		"worm": _m_worm(col, dark, mid)
+		"glitch": _m_glitch(col, dark)
+		"keylogger": _m_keylogger(col, dark, mid)
+		"rootkit": _m_rootkit(col, dark, mid)
+		"bot": _m_bot(col, dark)
+		"ransomware": _m_ransom(col, dark, mid)
+		"turret": _m_turret(col, dark, mid)
+		"phantom": _m_phantom(col)
+		"encryptor": _m_encryptor(col, dark, mid)
+		"shard": _m_shard(col, dark)
 
 
-func _draw_bug(col: Color, dark: Color) -> void:
-	var f := velocity.normalized() if velocity.length() > 1.0 else Vector2.RIGHT
-	var s := f.orthogonal()
-	# лапки (3 пары, перебирают)
+# ---------- Помощники ----------
+func _poly(pts: PackedVector2Array, fill: Color, line: Color, w := 2.5) -> void:
+	draw_colored_polygon(pts, fill)
+	var closed := pts.duplicate()
+	closed.append(pts[0])
+	draw_polyline(closed, line, w, true)
+
+
+## Объёмный шар: тёмная основа, светлая шапка, блик, контур.
+func _orb(c: Vector2, r: float, base: Color, line: Color) -> void:
+	draw_circle(c, r, base)
+	draw_circle(c + Vector2(-r * 0.15, -r * 0.2), r * 0.7, base.lightened(0.12))
+	draw_circle(c + Vector2(-r * 0.35, -r * 0.4), r * 0.22, Color(1, 1, 1, 0.25))
+	draw_arc(c, r, 0, TAU, 28, line, 2.0, true)
+
+
+## Светящийся глаз со зрачком, который смотрит на игрока.
+func _eye(c: Vector2, r: float, iris: Color, look := 0.35) -> void:
+	draw_circle(c, r * 1.35, Color(iris, 0.25))
+	draw_circle(c, r, Color(0.95, 0.95, 1.0))
+	draw_circle(c + _face * r * look, r * 0.55, iris)
+	draw_circle(c + _face * r * look, r * 0.25, Color.BLACK)
+	draw_circle(c + Vector2(-r * 0.3, -r * 0.35), r * 0.2, Color(1, 1, 1, 0.9))
+
+
+func _rot(v: Vector2) -> Vector2:
+	return v.rotated(_face.angle())
+
+
+# ---------- Модели ----------
+## Баг — жук-скарабей: надкрылья со швом, голова с жвалами, 6 суставчатых лап, усики.
+func _m_bug(col: Color, dark: Color, mid: Color) -> void:
+	var r := radius
+	var moving := velocity.length() > 10.0
+	for side: float in [-1.0, 1.0]:
+		for i in 3:
+			var ph := _t * 18.0 + i * 2.1 + (PI if side > 0 else 0.0)
+			var swing := sin(ph) * 0.35 if moving else 0.0
+			var hip := _rot(Vector2((i - 1) * r * 0.45, side * r * 0.45))
+			var knee := hip + _rot(Vector2.from_angle(side * (1.2 + swing) + (i - 1) * 0.35) * r * 0.6)
+			var foot := knee + _rot(Vector2.from_angle(side * (1.9 + swing * 0.5) + (i - 1) * 0.5) * r * 0.55)
+			draw_polyline(PackedVector2Array([hip, knee, foot]), col.darkened(0.2), 2.0, true)
+			draw_circle(knee, 1.6, col)
+	# брюшко и надкрылья
+	_orb(_rot(Vector2(-r * 0.25, 0)), r * 0.85, dark, col)
+	for side: float in [-1.0, 1.0]:
+		var wing := PackedVector2Array([_rot(Vector2(r * 0.25, 0)), _rot(Vector2(r * 0.1, side * r * 0.8)), _rot(Vector2(-r * 0.9, side * r * 0.6)), _rot(Vector2(-r * 1.05, 0))])
+		_poly(wing, mid, col, 2.0)
+	draw_line(_rot(Vector2(r * 0.25, 0)), _rot(Vector2(-r * 1.05, 0)), Color(col, 0.9), 1.5)
+	# узор-микросхема на спине
+	for side: float in [-1.0, 1.0]:
+		draw_polyline(PackedVector2Array([_rot(Vector2(-r * 0.2, side * r * 0.2)), _rot(Vector2(-r * 0.5, side * r * 0.35)), _rot(Vector2(-r * 0.75, side * r * 0.3))]), Color(col, 0.55), 1.0)
+	# голова, жвала, усики, глаза
+	var head := _rot(Vector2(r * 0.55, 0))
+	_orb(head, r * 0.42, dark, col)
+	var bite := 0.25 + 0.2 * sin(_t * 12.0)
+	for side: float in [-1.0, 1.0]:
+		draw_polyline(PackedVector2Array([head + _rot(Vector2(r * 0.3, side * r * 0.2)), head + _rot(Vector2(r * 0.65, side * r * bite)), head + _rot(Vector2(r * 0.8, side * r * 0.05))]), col, 2.0, true)
+		draw_polyline(PackedVector2Array([head + _rot(Vector2(r * 0.1, side * r * 0.25)), head + _rot(Vector2(r * 0.6, side * r * 0.8)), head + _rot(Vector2(r * 1.0, side * r * (0.7 + 0.1 * sin(_t * 5.0 + side))))]), Color(col, 0.8), 1.2, true)
+		draw_circle(head + _rot(Vector2(r * 0.15, side * r * 0.2)), 2.2, Color(1.0, 0.95, 0.4))
+
+
+## Троян — «троянский конь»: корпус-ящик на колёсах, голова коня с пушкой во рту.
+func _m_trojan(col: Color, dark: Color, mid: Color) -> void:
+	var r := radius
+	var fx := 1.0 if _face.x >= 0.0 else -1.0   # смотрит влево или вправо
+	var roll := _t * 6.0 * (velocity.length() / maxf(speed, 1.0))
+	# колёса
+	for wx: float in [-0.6, 0.6]:
+		var wc := Vector2(wx * r, r * 0.65)
+		draw_circle(wc, r * 0.32, dark)
+		draw_arc(wc, r * 0.32, 0, TAU, 16, col, 2.0, true)
+		for k in 3:
+			var a := roll + k * TAU / 3.0
+			draw_line(wc, wc + Vector2.from_angle(a) * r * 0.3, Color(col, 0.7), 1.5)
+	# корпус — доски
+	var body := Rect2(-r * 0.95, -r * 0.2, r * 1.9, r * 0.8)
+	draw_rect(body, mid)
 	for i in 3:
-		var off := f * (i - 1) * 6.0
-		var leg := sin(_t * 20.0 + i * 2.0) * 5.0
-		draw_polyline(PackedVector2Array([off + s * 5.0, off + s * 12.0 + f * leg, off + s * 17.0 + f * (leg + 3.0)]), col, 2.0, true)
-		draw_polyline(PackedVector2Array([off - s * 5.0, off - s * 12.0 - f * leg, off - s * 17.0 - f * (leg - 3.0)]), col, 2.0, true)
-	# тело-ромб и брюшко
-	draw_circle(-f * radius * 0.7, radius * 0.6, dark)
-	draw_arc(-f * radius * 0.7, radius * 0.6, 0, TAU, 20, Color(col, 0.7), 1.5, true)
-	var body := PackedVector2Array([f * radius * 1.1, s * radius * 0.7, -f * radius * 0.5, -s * radius * 0.7])
-	draw_colored_polygon(body, dark)
-	body.append(body[0])
-	draw_polyline(body, col, 2.5, true)
-	# глаза
-	draw_circle(f * radius * 0.5 + s * 3.5, 2.2, Color.WHITE)
-	draw_circle(f * radius * 0.5 - s * 3.5, 2.2, Color.WHITE)
-	# усики
-	draw_line(f * radius, f * (radius + 7) + s * 5, col, 1.5, true)
-	draw_line(f * radius, f * (radius + 7) - s * 5, col, 1.5, true)
-
-
-func _draw_trojan(col: Color, dark: Color) -> void:
-	var a := _t * 0.8
-	# внешние вращающиеся скобки
+		draw_line(Vector2(body.position.x, body.position.y + 8 + i * 8), Vector2(body.end.x, body.position.y + 8 + i * 8), Color(dark, 0.9), 1.5)
+	draw_rect(body, col, false, 2.0)
+	# шея и голова коня
+	var neck := PackedVector2Array([Vector2(fx * r * 0.35, -r * 0.2), Vector2(fx * r * 0.75, -r * 1.05), Vector2(fx * r * 1.05, -r * 0.95), Vector2(fx * r * 0.8, -r * 0.2)])
+	_poly(neck, mid, col, 2.0)
+	var head := PackedVector2Array([Vector2(fx * r * 0.7, -r * 1.25), Vector2(fx * r * 1.5, -r * 0.95), Vector2(fx * r * 1.45, -r * 0.65), Vector2(fx * r * 0.9, -r * 0.75)])
+	_poly(head, mid, col, 2.0)
+	# грива
 	for i in 4:
-		var ang := a + i * TAU / 4.0
-		draw_arc(Vector2.ZERO, radius * 1.35, ang, ang + 0.7, 8, Color(col, 0.8), 2.5, true)
-	# корпус-квадрат
-	var pts := PackedVector2Array()
-	for i in 4:
-		pts.append(Vector2.from_angle(-a * 0.5 + i * TAU / 4.0 + PI / 4.0) * radius * 1.05)
-	draw_colored_polygon(pts, dark)
-	pts.append(pts[0])
-	draw_polyline(pts, col, 2.5, true)
-	# глаз следит за игроком; перед выстрелом наливается светом
-	var look := Vector2.ZERO
-	var p := _player()
-	if p != null:
-		look = (p.global_position - global_position).normalized() * 4.0
+		var mp := Vector2(fx * (r * 0.62 + i * r * 0.1), -r * (0.35 + i * 0.22))
+		draw_line(mp, mp + Vector2(-fx * r * 0.3, -r * 0.08), col.lightened(0.2), 2.0)
+	# ухо и глаз
+	draw_colored_polygon(PackedVector2Array([Vector2(fx * r * 0.8, -r * 1.2), Vector2(fx * r * 0.85, -r * 1.55), Vector2(fx * r * 0.98, -r * 1.15)]), col)
+	draw_circle(Vector2(fx * r * 1.05, -r * 1.0), 3.0, Color(1.0, 0.2, 0.1))
+	draw_circle(Vector2(fx * r * 1.05, -r * 1.0), 6.0, Color(1.0, 0.2, 0.1, 0.25))
+	# пушка во рту (наводится на игрока) с отдачей
+	var muzzle := Vector2(fx * r * 1.45, -r * 0.8)
+	var barrel_end := muzzle + _face * r * (0.7 - _fire_anim * 0.3)
+	draw_line(muzzle, barrel_end, Color(0.2, 0.2, 0.25), 6.0)
+	draw_line(muzzle, barrel_end, col, 2.0)
+	if _fire_anim > 0.6:
+		draw_circle(barrel_end, 6.0 * _fire_anim, Color(1.0, 0.8, 0.3, _fire_anim))
+	# индикатор заряда выстрела
 	var charge := clampf(1.0 - _shoot_t / 0.5, 0.0, 1.0)
-	draw_circle(Vector2.ZERO, 7.5, Color(col, 0.35 + 0.5 * charge))
-	draw_circle(Vector2.ZERO, 6.0, Color(1, 1, 1).lerp(col, 0.3))
-	draw_circle(look, 3.0, Color(0.1, 0.02, 0.0))
 	if charge > 0.0:
-		draw_arc(Vector2.ZERO, 10.0 + 6.0 * (1.0 - charge), 0, TAU, 20, Color(col, charge), 2.0, true)
+		draw_arc(barrel_end, 5.0 + 4.0 * (1.0 - charge), 0, TAU, 12, Color(col, charge), 2.0, true)
 
 
-func _draw_worm(col: Color, dark: Color) -> void:
-	# сегменты хвоста по истории позиций
+## Червь — бронированные сегменты по следу, пасть с зубами раскрывается при выстреле.
+func _m_worm(col: Color, dark: Color, mid: Color) -> void:
 	var n := _trail.size()
 	for i in range(n - 1, 0, -2):
-		var local := (_trail[i] - global_position).rotated(-rotation)
-		var k := float(i) / n
-		var r := radius * (1.0 - k * 0.55)
-		draw_circle(local, r, dark)
-		draw_arc(local, r, 0, TAU, 20, Color(col, 0.9 - k * 0.6), 2.0, true)
+		var local := _trail[i] - global_position
+		var k := float(i) / maxf(1.0, n)
+		var r := radius * (1.0 - k * 0.5)
+		_orb(local, r, dark, Color(col, 0.95 - k * 0.5))
+		# пластина брони и шипы
+		var prev := _trail[maxi(0, i - 1)] - global_position
+		var nrm := (local - prev).orthogonal().normalized()
+		draw_line(local - nrm * r * 0.7, local + nrm * r * 0.7, Color(mid, 0.9), 3.0)
+		draw_line(local + nrm * r, local + nrm * (r + 5.0), Color(col, 0.7), 2.0)
+		draw_line(local - nrm * r, local - nrm * (r + 5.0), Color(col, 0.7), 2.0)
 	# голова
-	draw_circle(Vector2.ZERO, radius, dark)
-	draw_arc(Vector2.ZERO, radius, 0, TAU, 32, col, 3.0, true)
-	var ring := 1.0 - clampf(_shoot_t / 0.6, 0.0, 1.0)
-	draw_circle(Vector2.ZERO, radius * (0.3 + 0.2 * ring), col)
-	for i in 6:
-		var a := _t * 2.0 + i * TAU / 6.0
-		draw_circle(Vector2.from_angle(a) * radius * 0.65, 2.0, Color(col, 0.8))
+	_orb(Vector2.ZERO, radius, dark, col)
+	var open := 0.25 + 0.75 * maxf(_fire_anim, 1.0 - clampf(_shoot_t / 0.6, 0.0, 1.0))
+	var mouth_c := _face * radius * 0.35
+	draw_circle(mouth_c, radius * 0.5 * open, Color(0.15, 0.0, 0.05))
+	for i in 8:
+		var a := i * TAU / 8.0 + _t
+		var tp := mouth_c + Vector2.from_angle(a) * radius * 0.5 * open
+		draw_colored_polygon(PackedVector2Array([tp, tp + Vector2.from_angle(a + 0.3) * 4.0, mouth_c + Vector2.from_angle(a + 0.15) * radius * 0.25 * open]), Color(1, 1, 0.9))
+	for side: float in [-1.0, 1.0]:
+		_eye(_rot(Vector2(-radius * 0.2, side * radius * 0.55)), 3.5, col, 0.3)
 
 
-func _draw_glitch(col: Color) -> void:
-	var size := radius * (1.7 if _arming else 1.0) * (1.0 + 0.1 * sin(_t * 30.0))
+## Глитч — битый куб: лицо «ошибка» (X-глаза), RGB-расслоение, орбита пикселей.
+func _m_glitch(col: Color, dark: Color) -> void:
+	var size := radius * (1.7 if _arming else 1.0) * (1.0 + 0.08 * sin(_t * 30.0))
 	var c := col
 	if _arming and int(_t * 20.0) % 2 == 0:
 		c = Color.WHITE
 	var half := Vector2(size, size) * 0.5
-	# RGB-расслоение
-	var jitter := Vector2(randf_range(-3, 3), randf_range(-2, 2))
-	draw_rect(Rect2(-half + jitter + Vector2(-3, 0), half * 2), Color(1, 0.1, 0.3, 0.45), false, 2.0)
-	draw_rect(Rect2(-half - jitter + Vector2(3, 0), half * 2), Color(0.1, 0.9, 1, 0.45), false, 2.0)
-	draw_rect(Rect2(-half * 0.8, half * 1.6), Color(c, 0.9))
-	# «битые пиксели»
-	for i in 3:
-		var p := Vector2(randf_range(-size, size), randf_range(-size, size)) * 0.6
-		draw_rect(Rect2(p, Vector2(3, 3)), Color.WHITE)
+	var j := Vector2(randf_range(-3, 3), randf_range(-2, 2))
+	draw_rect(Rect2(-half + j + Vector2(-3, 0), half * 2), Color(1, 0.1, 0.3, 0.5), false, 2.0)
+	draw_rect(Rect2(-half - j + Vector2(3, 0), half * 2), Color(0.1, 0.9, 1, 0.5), false, 2.0)
+	draw_rect(Rect2(-half, half * 2), dark)
+	draw_rect(Rect2(-half, Vector2(half.x * 2, half.y)), dark.lightened(0.1))
+	draw_rect(Rect2(-half, half * 2), c, false, 2.5)
+	# лицо: X-глаза и зигзаг-рот
+	for ex: float in [-0.35, 0.35]:
+		var e := Vector2(ex * size, -size * 0.12)
+		draw_line(e + Vector2(-3, -3), e + Vector2(3, 3), c, 2.0)
+		draw_line(e + Vector2(3, -3), e + Vector2(-3, 3), c, 2.0)
+	draw_polyline(PackedVector2Array([Vector2(-size * 0.3, size * 0.2), Vector2(-size * 0.1, size * 0.1), Vector2(size * 0.1, size * 0.25), Vector2(size * 0.3, size * 0.12)]), c, 2.0)
+	# орбита «битых пикселей»
+	for i in 5:
+		var a := _t * (2.0 + i * 0.3) + i * 1.3
+		var p := Vector2.from_angle(a) * size * (0.9 + 0.2 * sin(_t * 5.0 + i))
+		draw_rect(Rect2(p - Vector2(2.5, 2.5), Vector2(5, 5)), [Color(1, 0.2, 0.4), Color(0.2, 1, 0.9), Color.WHITE][i % 3])
 	if _arming:
 		var k := 1.0 - _arm_t / 0.55
-		draw_arc(Vector2.ZERO, 90.0 * k, 0, TAU, 48, Color(1, 0.3, 0.2, 0.6), 3.0, true)
+		draw_arc(Vector2.ZERO, 90.0 * k, 0, TAU, 48, Color(1, 0.3, 0.2, 0.7), 3.0, true)
 		draw_arc(Vector2.ZERO, 90.0, 0, TAU, 48, Color(1, 0.3, 0.2, 0.25), 2.0, true)
+
+
+## Кейлоггер — паук: брюшко-клавиатура с клавишами, 8 лап, большой прицельный глаз.
+func _m_keylogger(col: Color, dark: Color, mid: Color) -> void:
+	var r := radius
+	for side: float in [-1.0, 1.0]:
+		for i in 4:
+			var ph := _t * 10.0 + i * 1.4 + side
+			var hip := Vector2((i - 1.5) * r * 0.35, side * r * 0.3)
+			var knee := hip + Vector2((i - 1.5) * r * 0.3, side * r * (0.9 + 0.1 * sin(ph)))
+			var foot := knee + Vector2((i - 1.5) * r * 0.4, side * r * 0.5)
+			draw_polyline(PackedVector2Array([hip, knee, foot]), col.darkened(0.25), 2.0, true)
+	# брюшко-клавиатура
+	var kb := Rect2(-r * 1.1, -r * 0.55, r * 1.6, r * 1.1)
+	draw_rect(kb, dark)
+	for row in 3:
+		for k in 4:
+			var lit := sin(_t * 6.0 + row * 2.0 + k) > 0.7
+			draw_rect(Rect2(kb.position + Vector2(4 + k * r * 0.38, 4 + row * r * 0.33), Vector2(r * 0.3, r * 0.25)), Color(col, 0.85) if lit else mid)
+	draw_rect(kb, col, false, 2.0)
+	# голова с прицельным глазом
+	var head := Vector2(r * 0.75, 0)
+	_orb(head, r * 0.55, dark, col)
+	_eye(head + _face * 2.0, r * 0.32, Color(1.0, 0.2, 0.1), 0.45)
+	if _shoot_t < 0.9 and _shoot_t > 0.0:
+		var locked := _shoot_t <= 0.25
+		var beam_len := _aim_len / VIS   # рисуем в масштабированных координатах модели
+		draw_line(head, head + _aim_lock * beam_len, Color(1, 0.1, 0.1, 0.85 if locked else 0.18), 2.5 if locked else 1.0)
+		draw_circle(head, 4.0, Color(1, 0.2, 0.1))
+
+
+## Руткит — крот-бур: корпус с заклёпками, вращающееся сверло, лапы-лопаты.
+func _m_rootkit(col: Color, dark: Color, mid: Color) -> void:
+	var r := radius
+	if burrowed:
+		draw_circle(Vector2.ZERO, r * 1.2, Color(0.05, 0.1, 0.05, 0.6))
+		for i in 6:
+			var a := i * TAU / 6.0 + _t * 2.0
+			draw_line(Vector2.from_angle(a) * 5.0, Vector2.from_angle(a + 0.4) * r * 1.4, Color(col, 0.5), 2.0)
+			draw_circle(Vector2.from_angle(a + 0.2) * r * 1.2, 2.5, Color(col, 0.4))
+		return
+	# лапы-лопаты
+	for side: float in [-1.0, 1.0]:
+		var pc := _rot(Vector2(r * 0.1, side * r * 0.85))
+		_poly(PackedVector2Array([pc + _rot(Vector2(-6, 0)), pc + _rot(Vector2(6, side * 6)), pc + _rot(Vector2(8, side * -4))]), mid, col, 1.5)
+	# корпус
+	_orb(Vector2.ZERO, r * 0.9, dark, col)
+	for i in 5:
+		draw_circle(_rot(Vector2.from_angle(i * TAU / 5.0) * r * 0.65), 1.8, Color(col, 0.8))
+	# сверло
+	var base := _rot(Vector2(r * 0.6, 0))
+	var tip := _rot(Vector2(r * 1.7, 0))
+	_poly(PackedVector2Array([base + _rot(Vector2(0, -r * 0.45)), tip, base + _rot(Vector2(0, r * 0.45))]), Color(0.3, 0.35, 0.4), col, 2.0)
+	for i in 4:
+		var k := fmod(_t * 4.0 + i * 0.25, 1.0)
+		var p := base.lerp(tip, k)
+		var w := r * 0.45 * (1.0 - k)
+		draw_line(p + _rot(Vector2(-3, -w)), p + _rot(Vector2(3, w)), Color(1, 1, 1, 0.7), 1.5)
+	_eye(_rot(Vector2(r * 0.2, -r * 0.35)), 3.0, col)
+	_eye(_rot(Vector2(r * 0.2, r * 0.35)), 3.0, col)
+
+
+## Бот — мини-дрон: корпус, винт, мигающий огонёк.
+func _m_bot(col: Color, dark: Color) -> void:
+	var r := radius
+	draw_line(Vector2(-r * 1.3, -r * 0.9), Vector2(r * 1.3, -r * 0.9), Color(col, 0.7), 2.0)
+	var blade := Vector2.from_angle(_t * 40.0) * r * 1.4
+	draw_line(Vector2(0, -r * 0.9) - Vector2(blade.x, blade.y * 0.2), Vector2(0, -r * 0.9) + Vector2(blade.x, blade.y * 0.2), Color(1, 1, 1, 0.5), 2.0)
+	_orb(Vector2.ZERO, r, dark, col)
+	draw_circle(Vector2(0, r * 0.1), r * 0.35, Color(1.0, 0.2, 0.2) if int(_t * 4.0) % 2 == 0 else Color(0.4, 0.1, 0.1))
+
+
+## Вымогатель — сундук-мимик: крышка открывается и показывает зубы и язык при выстреле.
+func _m_ransom(col: Color, dark: Color, mid: Color) -> void:
+	var r := radius
+	var open := maxf(_fire_anim, 0.15 + 0.1 * sin(_t * 3.0))
+	var box := Rect2(-r, -r * 0.2, r * 2, r * 1.1)
+	draw_rect(box, mid)
+	for i in 3:
+		draw_line(Vector2(-r + i * r * 0.95 + 2, box.position.y), Vector2(-r + i * r * 0.95 + 2, box.end.y), Color(dark, 0.9), 2.0)
+	draw_rect(box, col, false, 2.0)
+	# пасть
+	var gap := r * 0.6 * open
+	draw_rect(Rect2(-r * 0.9, -r * 0.2 - gap, r * 1.8, gap), Color(0.2, 0.0, 0.05))
+	for i in 6:
+		var x := -r * 0.85 + i * r * 0.34
+		draw_colored_polygon(PackedVector2Array([Vector2(x, -r * 0.2), Vector2(x + r * 0.17, -r * 0.2 - gap * 0.5), Vector2(x + r * 0.34, -r * 0.2)]), Color(1, 1, 0.9))
+		draw_colored_polygon(PackedVector2Array([Vector2(x, -r * 0.2 - gap), Vector2(x + r * 0.17, -r * 0.2 - gap * 0.5), Vector2(x + r * 0.34, -r * 0.2 - gap)]), Color(1, 1, 0.9))
+	if open > 0.4:
+		draw_circle(Vector2(0, -r * 0.2 - gap * 0.3), r * 0.25, Color(1.0, 0.3, 0.5))
+	# крышка
+	var lid := Rect2(-r * 1.05, -r * 0.2 - gap - r * 0.5, r * 2.1, r * 0.5)
+	draw_rect(lid, mid.lightened(0.1))
+	draw_rect(lid, col, false, 2.0)
+	# замок
+	var lc := Vector2(0, lid.end.y - 2)
+	draw_arc(lc + Vector2(0, -6), 6.0, PI, TAU, 10, Color(1.0, 0.85, 0.3), 2.5, true)
+	draw_rect(Rect2(lc - Vector2(7, 6), Vector2(14, 11)), Color(1.0, 0.85, 0.3))
+	draw_circle(lc, 2.0, Color.BLACK)
+	# глаза на крышке
+	for ex: float in [-0.5, 0.5]:
+		_eye(Vector2(ex * r, lid.position.y + r * 0.22), 3.5, Color(1.0, 0.2, 0.3))
+
+
+## Сетевая турель — бронированная база на болтах, вращающаяся голова с двумя стволами.
+func _m_turret(col: Color, dark: Color, mid: Color) -> void:
+	var r := radius
+	var base := PackedVector2Array()
+	for i in 8:
+		base.append(Vector2.from_angle(i * TAU / 8.0 + PI / 8.0) * r * 1.1)
+	_poly(base, dark, col, 2.5)
+	for i in 8:
+		draw_circle(Vector2.from_angle(i * TAU / 8.0 + PI / 8.0) * r * 0.9, 2.0, Color(col, 0.8))
+	# антенна с огоньком
+	draw_line(Vector2(-r * 0.7, -r * 0.7), Vector2(-r * 0.9, -r * 1.4), Color(col, 0.7), 1.5)
+	draw_circle(Vector2(-r * 0.9, -r * 1.4), 2.5, Color(1, 0.3, 0.3) if int(_t * 3.0) % 2 == 0 else Color(0.4, 0.1, 0.1))
+	# голова и два ствола (с отдачей)
+	var recoil := _fire_anim * 6.0
+	for side: float in [-1.0, 1.0]:
+		var b0 := _rot(Vector2(0, side * r * 0.28))
+		var b1 := _rot(Vector2(r * 1.5 - recoil, side * r * 0.28))
+		draw_line(b0, b1, Color(0.15, 0.15, 0.2), 7.0)
+		draw_line(b0, b1, col, 2.0)
+	_orb(Vector2.ZERO, r * 0.6, mid, col)
+	_eye(_face * 3.0, 3.5, Color(1.0, 0.3, 0.6), 0.4)
+
+
+## Фантом — призрак: развевающийся хвост, пустые светящиеся глаза.
+func _m_phantom(col: Color) -> void:
+	var r := radius
+	var a := 0.35 + 0.2 * sin(_t * 4.0)
+	var pts := PackedVector2Array()
+	for i in 13:
+		var ang := PI + i * PI / 12.0
+		pts.append(Vector2.from_angle(ang) * r)
+	for i in 7:
+		var x := r - i * r / 3.0
+		var wave := sin(_t * 8.0 + i) * 4.0
+		pts.append(Vector2(x, r * 0.9 + (8.0 if i % 2 == 0 else 0.0) + wave))
+	draw_colored_polygon(pts, Color(col, a))
+	var closed := pts.duplicate()
+	closed.append(pts[0])
+	draw_polyline(closed, Color(col, 0.9), 2.0, true)
+	for ex: float in [-0.35, 0.35]:
+		draw_circle(Vector2(ex * r, -r * 0.15), r * 0.22, Color(0.02, 0.05, 0.1))
+		draw_circle(Vector2(ex * r, -r * 0.15) + _face * 2.0, r * 0.08, Color.WHITE)
+	draw_arc(Vector2(0, r * 0.3), r * 0.25, 0.2, PI - 0.2, 8, Color(0.02, 0.05, 0.1), 3.0)
+
+
+## Шифровальщик — парящий замок с вращающимися рунами-ключами.
+func _m_encryptor(col: Color, dark: Color, mid: Color) -> void:
+	var r := radius
+	var bob := Vector2(0, sin(_t * 3.0) * 3.0)
+	for i in 4:
+		var a := _t * 1.5 + i * TAU / 4.0
+		var kp := bob + Vector2.from_angle(a) * r * 1.6
+		draw_circle(kp, 4.0, Color(col, 0.8))
+		draw_line(kp, kp + Vector2.from_angle(a + PI / 2) * 9.0, Color(col, 0.8), 2.0)
+		draw_line(kp + Vector2.from_angle(a + PI / 2) * 6.0, kp + Vector2.from_angle(a + PI / 2) * 6.0 + Vector2.from_angle(a) * 3.0, Color(col, 0.8), 2.0)
+	draw_arc(bob + Vector2(0, -r * 0.3), r * 0.55, PI, TAU, 16, col, 4.0, true)
+	draw_line(bob + Vector2(-r * 0.55, -r * 0.3), bob + Vector2(-r * 0.55, 0), col, 4.0)
+	draw_line(bob + Vector2(r * 0.55, -r * 0.3), bob + Vector2(r * 0.55, 0), col, 4.0)
+	var body := Rect2(bob + Vector2(-r * 0.85, -r * 0.05), Vector2(r * 1.7, r * 1.15))
+	draw_rect(body, mid)
+	draw_rect(Rect2(body.position, Vector2(body.size.x, body.size.y * 0.45)), mid.lightened(0.12))
+	draw_rect(body, col, false, 2.5)
+	draw_circle(body.get_center() + Vector2(0, -2), 4.0, Color.BLACK)
+	draw_line(body.get_center() + Vector2(0, 1), body.get_center() + Vector2(0, 9), Color.BLACK, 3.0)
+	draw_circle(body.get_center(), r * 0.9, Color(col, 0.06 + 0.04 * sin(_t * 5.0)))
+
+
+## Осколок ядра — вращающийся кристалл с ядром.
+func _m_shard(col: Color, dark: Color) -> void:
+	var r := radius * 1.3
+	var a := _t * 3.0
+	var pts := PackedVector2Array([Vector2.from_angle(a) * r, Vector2.from_angle(a + 2.2) * r * 0.6, Vector2.from_angle(a + PI) * r * 0.9, Vector2.from_angle(a + 4.1) * r * 0.6])
+	_poly(pts, dark, col, 2.5)
+	draw_line(pts[0], pts[2], Color(col, 0.6), 1.5)
+	draw_line(pts[1], pts[3], Color(col, 0.4), 1.0)
+	draw_circle(Vector2.ZERO, 5.0 + sin(_t * 10.0) * 1.5, Color.WHITE)

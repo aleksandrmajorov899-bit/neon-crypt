@@ -177,36 +177,80 @@ func _drop() -> void:
 	Sfx.play("explode")
 
 
+## Ядро вируса: огромный механический глаз в бронированных вращающихся пластинах,
+## кабели-щупальца, зрачок-щель следит за игроком; во 2-й фазе — трещины и красный свет.
 func _draw() -> void:
 	var col := color.lerp(Color.WHITE, _flash)
 	_glow.modulate = Color(col, 0.55 + 0.25 * _flash)
-	var pulse := 1.0 + sin(_t * (9.0 if _enraged else 6.0)) * 0.06
+	var r := radius
+	var pulse := 1.0 + sin(_t * (9.0 if _enraged else 6.0)) * 0.05
 	# Тень
-	draw_set_transform(Vector2(0, radius * 0.9), 0.0, Vector2(1.0, 0.4))
-	draw_circle(Vector2.ZERO, radius * 1.1, Color(0, 0, 0, 0.5))
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0 + _pop * 0.06, 1.0 - _pop * 0.05))
-	# Орбита из «байтов» вокруг ядра
+	draw_set_transform(Vector2(0, r * 0.95), 0.0, Vector2(1.0, 0.4))
+	draw_circle(Vector2.ZERO, r * 1.2, Color(0, 0, 0, 0.5))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0 + _pop * 0.05, 1.0 - _pop * 0.04))
+
+	# Кабели-щупальца (извиваются)
+	for i in 6:
+		var base_a := PI * 0.15 + i * PI * 0.14 + (PI if i >= 3 else 0.0) * 0.0
+		var a0 := TAU * float(i) / 6.0 + 0.4
+		var pts := PackedVector2Array()
+		for k in 7:
+			var d := r * (0.9 + k * 0.28)
+			var wob := sin(_t * 3.0 + i * 1.7 + k * 0.8) * (0.08 + k * 0.03)
+			pts.append(Vector2.from_angle(a0 + wob) * d)
+		draw_polyline(pts, Color(0.1, 0.02, 0.08), 7.0, true)
+		draw_polyline(pts, Color(col, 0.55), 2.0, true)
+		draw_circle(pts[pts.size() - 1], 3.5, col)
+
+	# Орбита «байтов»
 	for i in 12:
 		var a := _t * (1.2 if _enraged else 0.6) + i * TAU / 12.0
-		var r := radius * 1.45 + sin(_t * 3.0 + i) * 4.0
-		draw_rect(Rect2(Vector2.from_angle(a) * r - Vector2(3, 3), Vector2(6, 6)), Color(col, 0.8))
-	draw_arc(Vector2.ZERO, radius * 1.45, 0, TAU, 64, Color(col, 0.2), 2.0, true)
-	# Внешний вращающийся восьмиугольник
-	var outer := PackedVector2Array()
+		var orr := r * 1.55 + sin(_t * 3.0 + i) * 4.0
+		draw_rect(Rect2(Vector2.from_angle(a) * orr - Vector2(3, 3), Vector2(6, 6)), Color(col, 0.8))
+
+	# Бронепластины (8 сегментов с зазорами, вращаются)
+	var rot := _t * (0.9 if _enraged else 0.5)
 	for i in 8:
-		outer.append(Vector2.from_angle(_t * 0.7 + i * TAU / 8.0) * radius * pulse)
-	draw_colored_polygon(outer, Color(0.12, 0.0, 0.08))
-	outer.append(outer[0])
-	draw_polyline(outer, col, 4.0, true)
-	# Внутренний квадрат вращается в другую сторону
-	var inner := PackedVector2Array()
-	for i in 4:
-		inner.append(Vector2.from_angle(-_t * 1.5 + i * TAU / 4.0) * radius * 0.55)
-	inner.append(inner[0])
-	draw_polyline(inner, Color(col, 0.8), 3.0, true)
-	# Ядро
-	draw_circle(Vector2.ZERO, radius * 0.25 * pulse, col)
-	draw_circle(Vector2.ZERO, radius * 0.12, Color.WHITE)
+		var a0 := rot + i * TAU / 8.0
+		var a1 := a0 + TAU / 8.0 - 0.12
+		var plate := PackedVector2Array()
+		for k in 5:
+			plate.append(Vector2.from_angle(lerpf(a0, a1, k / 4.0)) * r * pulse)
+		for k in range(4, -1, -1):
+			plate.append(Vector2.from_angle(lerpf(a0, a1, k / 4.0)) * r * 0.72 * pulse)
+		draw_colored_polygon(plate, Color(0.14, 0.02, 0.1))
+		var closed := plate.duplicate()
+		closed.append(plate[0])
+		draw_polyline(closed, col, 2.0, true)
+		draw_circle(Vector2.from_angle((a0 + a1) / 2.0) * r * 0.86 * pulse, 2.0, Color(col, 0.9))
+
+	# Глаз: склера, радужка следит за игроком, зрачок-щель
+	var eye_r := r * 0.66
+	draw_circle(Vector2.ZERO, eye_r, Color(0.08, 0.0, 0.05))
+	draw_circle(Vector2.ZERO, eye_r * 0.95, Color(col.darkened(0.3), 0.9))
+	draw_circle(Vector2(-eye_r * 0.2, -eye_r * 0.25), eye_r * 0.6, Color(col.lightened(0.15), 0.25))
+	var iris := _face * eye_r * 0.35
+	draw_circle(iris, eye_r * 0.5, Color(1.0, 0.85, 0.3) if not _enraged else Color(1.0, 0.3, 0.2))
+	for i in 12:
+		var a := i * TAU / 12.0 + _t
+		draw_line(iris + Vector2.from_angle(a) * eye_r * 0.2, iris + Vector2.from_angle(a) * eye_r * 0.48, Color(0.6, 0.3, 0.0, 0.6), 1.5)
+	var slit := 0.22 + 0.12 * sin(_t * 2.0) + (0.15 if _pattern == 3 and _charge_state == 0 else 0.0)
+	draw_set_transform(iris, _face.angle() + PI / 2.0, Vector2(slit, 1.0))
+	draw_circle(Vector2.ZERO, eye_r * 0.42, Color.BLACK)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	draw_circle(Vector2(-eye_r * 0.3, -eye_r * 0.35), eye_r * 0.12, Color(1, 1, 1, 0.8))
+	draw_arc(Vector2.ZERO, eye_r, 0, TAU, 40, col, 3.0, true)
+
+	# Трещины во второй фазе
+	if _phase2:
+		for i in 5:
+			var a := i * 1.3 + 0.5
+			draw_polyline(PackedVector2Array([Vector2.from_angle(a) * eye_r, Vector2.from_angle(a + 0.15) * r * 0.85, Vector2.from_angle(a - 0.1) * r * 1.05]), Color(1.0, 0.4, 0.3, 0.8), 2.0)
+
 	# Предупреждение о таране
 	if _pattern == 3 and _charge_state == 0:
-		draw_line(Vector2.ZERO, _charge_dir * 260.0, Color(1, 0.2, 0.2, 0.5), 3.0)
+		draw_line(Vector2.ZERO, _charge_dir * 300.0, Color(1, 0.2, 0.2, 0.5), 4.0)
+		draw_line(Vector2.ZERO, _charge_dir * 300.0, Color(1, 1, 1, 0.3), 1.5)
+	# Неуязвимость при расколе
+	if _immune_t > 0.0:
+		draw_arc(Vector2.ZERO, r * 1.3, 0, TAU, 48, Color(1, 1, 1, 0.5 + 0.5 * sin(_t * 20.0)), 3.0, true)
