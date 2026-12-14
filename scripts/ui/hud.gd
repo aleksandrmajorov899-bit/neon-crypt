@@ -26,6 +26,7 @@ var _cine_tween: Tween
 var _overlay: Control = null
 var _overlay_kind := ""
 var _shown_score := 0
+var _rerolled := false
 var _noise: Control
 
 
@@ -173,6 +174,9 @@ func _process(_delta: float) -> void:
 	_score_label.text = "Очки: %d   ·   Данные: %d" % [_shown_score, Global.data]
 	if Global.show_fps:
 		_score_label.text += "   ·   FPS %d" % Engine.get_frames_per_second()
+	var cr: Room = game.current_room
+	if cr != null and cr.in_combat and cr.event == "timed":
+		_score_label.text += "   ·   НА ВРЕМЯ: %d с" % maxi(0, int(cr.event_time)) if cr.event_time > 0.0 else "   ·   время вышло"
 	_stats.queue_redraw()
 	_minimap.queue_redraw()
 	_combo.queue_redraw()
@@ -329,6 +333,7 @@ func show_end(won: bool, record: bool) -> void:
 		"Время: %d:%02d   Макс. комбо: %d   Перков: %d" % [int(Global.run_time) / 60, int(Global.run_time) % 60,
 			int(Global.stats.get("max_combo", 0)), int(Global.stats.get("perks", 0))],
 		"Получено урона: %d   Комнат без урона: %d" % [int(Global.stats.get("damage_taken", 0)), int(Global.stats.get("rooms_clean", 0))],
+		"Ядер памяти получено: +%d (всего %d) — трать их в Лаборатории" % [Global.last_cores, Global.cores],
 		_kills_line(),
 	]
 	var buttons := [["Ещё раз", _restart], ["В меню", _to_menu]]
@@ -351,7 +356,9 @@ func _kills_line() -> String:
 
 
 ## Выбор перка: три карточки, игра на паузе.
-func show_perks(options: Array, on_pick: Callable) -> void:
+func show_perks(options: Array, on_pick: Callable, reset_reroll := false) -> void:
+	if reset_reroll:
+		_rerolled = false
 	if Global.autotest:
 		on_pick.call(options[0])
 		return
@@ -378,6 +385,18 @@ func show_perks(options: Array, on_pick: Callable) -> void:
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(row)
 	var first: Button = null
+	# «Второе мнение» из Лаборатории: перебросить карточки один раз
+	if Global.lab_level("reroll") > 0 and not _rerolled:
+		var rr := UiKit.button("Перебросить", 18)
+		rr.custom_minimum_size = Vector2(200, 48)
+		rr.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		rr.pressed.connect(func():
+			_rerolled = true
+			_close_overlay()
+			get_tree().paused = false
+			var opts := Perks.roll(game.player.perks)
+			show_perks(opts, on_pick))
+		box.add_child(rr)
 	for id in options:
 		var d: Dictionary = Perks.DATA[id]
 		var col: Color = d["color"]
@@ -794,6 +813,8 @@ class Minimap extends Control:
 				draw_circle(c, 4.0, Color(1.0, 0.25, 0.35))
 			elif r.type == "treasure":
 				draw_circle(c, 4.0, Color(1.0, 0.85, 0.3))
+			elif r.type == "shop":
+				draw_rect(Rect2(c - Vector2(4, 4), Vector2(8, 8)), Color(0.4, 1.0, 0.6))
 
 	func _known(r: Room) -> bool:
 		if r.visited:

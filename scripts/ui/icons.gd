@@ -58,6 +58,15 @@ static func draw(ci: CanvasItem, id: String, c: Vector2, r: float, col: Color) -
 			ci.draw_circle(c, r * 0.18, col)
 			for i in 3:
 				ci.draw_arc(c, r * (0.4 + i * 0.28), -2.4, -0.7, 10, col, w * 0.9, true)
+		"burn":       # пламя
+			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -r), c + Vector2(r * 0.6, r * 0.2), c + Vector2(r * 0.35, r * 0.8), c + Vector2(-r * 0.35, r * 0.8), c + Vector2(-r * 0.6, r * 0.2)]), col)
+			ci.draw_circle(c + Vector2(0, r * 0.35), r * 0.3, Color(1, 1, 0.6))
+		"freeze":     # снежинка
+			for i in 3:
+				var d := Vector2.from_angle(i * PI / 3.0) * r
+				ci.draw_line(c - d, c + d, col, w, true)
+		"shock":      # молния
+			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(r * 0.2, -r), c + Vector2(-r * 0.6, r * 0.15), c + Vector2(0, r * 0.15), c + Vector2(-r * 0.2, r), c + Vector2(r * 0.6, -r * 0.15), c + Vector2(0, -r * 0.15)]), col)
 		_:            # проклятые и прочие — череп-«битый файл»
 			ci.draw_circle(c + Vector2(0, -r * 0.15), r * 0.65, col)
 			ci.draw_rect(Rect2(c + Vector2(-r * 0.35, r * 0.3), Vector2(r * 0.7, r * 0.45)), col)

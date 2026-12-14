@@ -80,7 +80,7 @@ class SparkPanel extends Node2D:
 
 	func _process(delta: float) -> void:
 		_t += delta
-		if room.in_combat:
+		if room.hazards_active():
 			var ph := _phase()
 			if ph >= CYCLE - 0.3 and ph - delta < CYCLE - 0.3:
 				_discharge()
@@ -112,7 +112,7 @@ class SparkPanel extends Node2D:
 		draw_rect(Rect2(-h, -h, SIZE, SIZE), Color(col, 0.6), false, 2.0)
 		# трещина
 		draw_polyline(PackedVector2Array([Vector2(-h, -10), Vector2(-10, 4), Vector2(6, -14), Vector2(h, 12)]), Color(1, 0.4, 0.3, 0.7), 2.0)
-		if not room.in_combat:
+		if not room.hazards_active():
 			return
 		var ph := _phase()
 		if ph > CYCLE - 1.1:
@@ -143,7 +143,7 @@ class AcidPool extends Node2D:
 			if lifetime <= 0.0:
 				queue_free()
 				return
-		var active := room == null or room.in_combat
+		var active := room == null or room.hazards_active()
 		var p := Hazards._player()
 		if active and p != null and p.global_position.distance_to(global_position) < radius:
 			p.add_debuff("slow", 0.4)
@@ -172,7 +172,7 @@ class BlockDropper extends Node2D:
 	const FALL := 1.1
 
 	func _process(delta: float) -> void:
-		if room.in_combat:
+		if room.hazards_active():
 			_cd -= delta
 			var p := Hazards._player()
 			if _cd <= 0.0 and p != null:
@@ -230,7 +230,7 @@ class HotTrace extends Node2D:
 	func _process(delta: float) -> void:
 		_t += delta
 		_hit -= delta
-		if room.in_combat and _heat() > 0.7 and _hit <= 0.0:
+		if room.hazards_active() and _heat() > 0.7 and _hit <= 0.0:
 			var p := Hazards._player()
 			if p != null:
 				var cp := Geometry2D.get_closest_point_to_segment(p.global_position, a, b)
@@ -240,7 +240,7 @@ class HotTrace extends Node2D:
 		queue_redraw()
 
 	func _draw() -> void:
-		var h := _heat() if room.in_combat else 0.1
+		var h := _heat() if room.hazards_active() else 0.1
 		var col := Color(1.0, 0.25, 0.1).lerp(Color(1.0, 0.95, 0.8), clampf((h - 0.6) * 2.5, 0.0, 1.0))
 		draw_line(a, b, Color(0.1, 0.02, 0.02), 26.0)
 		draw_line(a, b, Color(col, 0.25 + 0.5 * h), 18.0 * h + 4.0)
@@ -264,7 +264,7 @@ class MemoryLeak extends Node2D:
 	func _physics_process(delta: float) -> void:
 		_t += delta
 		_hit -= delta
-		if not room.in_combat:
+		if not room.hazards_active():
 			return
 		var p := Hazards._player()
 		if p == null:
@@ -282,7 +282,7 @@ class MemoryLeak extends Node2D:
 
 	func _draw() -> void:
 		var col := Color(0.7, 0.3, 1.0)
-		var on := room.in_combat
+		var on := room.hazards_active()
 		for i in 5:
 			var rr := RADIUS * fmod(1.0 - _t * 0.35 + i * 0.2, 1.0)
 			draw_arc(Vector2.ZERO, rr, 0, TAU, 40, Color(col, (0.35 if on else 0.1) * (1.0 - rr / RADIUS)), 2.0, true)

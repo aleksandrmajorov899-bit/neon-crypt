@@ -70,6 +70,16 @@ static func generate(floor_num: int) -> Dictionary:
 	if not candidates.is_empty():
 		treasure_cell = candidates.pick_random()
 
+	# Магазин — ещё одна комната (не старт, не финал, не архив), лучше тупик
+	var shop_cell: Variant = null
+	var shop_candidates: Array = []
+	for c in order:
+		if c != Vector2i.ZERO and c != end_cell and c != treasure_cell:
+			shop_candidates.append(c)
+	shop_candidates.sort_custom(func(a, b): return adj[a].size() < adj[b].size())
+	if not shop_candidates.is_empty():
+		shop_cell = shop_candidates[0]
+
 	var rooms: Array = []
 	for c in order:
 		var type := "combat"
@@ -79,5 +89,7 @@ static func generate(floor_num: int) -> Dictionary:
 			type = "end"
 		elif treasure_cell != null and c == treasure_cell:
 			type = "treasure"
+		elif shop_cell != null and c == shop_cell:
+			type = "shop"
 		rooms.append({"cell": c, "type": type, "dist": dist[c]})
 	return {"rooms": rooms, "links": links}

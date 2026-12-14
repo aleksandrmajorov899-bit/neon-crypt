@@ -157,6 +157,17 @@ func apply_hero(id: String, fresh: bool) -> void:
 	current = 0
 	if h["perk"] != "":
 		perks[h["perk"]] = 1
+	# Улучшения из Лаборатории
+	max_hp += Global.lab_level("hp")
+	hp = max_hp
+	max_energy += 30 * Global.lab_level("energy")
+	energy = max_energy
+	if Global.lab_level("ult") > 0:
+		ult = 50.0
+	if Global.lab_level("perk") > 0:
+		var opts := Perks.roll(perks, 1)
+		if not opts.is_empty():
+			perks[opts[0]] = perk(opts[0]) + 1
 
 
 # --------- Сохранение состояния между секторами ---------
@@ -213,6 +224,25 @@ func apply_perk(id: String) -> void:
 	FX.popup(global_position + Vector2(0, -40), d["name"], d["color"], 22)
 	FX.ring(global_position, 90.0, d["color"], 0.5)
 	Sfx.play("clear")
+
+
+## Попадание по врагу: статусы от перков (горение, заморозка, цепная молния).
+func on_hit(e: Node) -> void:
+	if not is_instance_valid(e) or not e is Enemy or e.dead:
+		return
+	if perk("burn") > 0:
+		e.apply_status("burn")
+	if perk("freeze") > 0:
+		e.apply_status("freeze")
+	if perk("shock") > 0 and randf() < 0.12 * perk("shock"):
+		var hits := 0
+		for o in Global.game.enemies:
+			if hits >= 2:
+				break
+			if is_instance_valid(o) and o != e and not o.dead and o.global_position.distance_to(e.global_position) < 180.0:
+				FX.laser(e.global_position, o.global_position, Color(0.8, 0.8, 1.0), 4.0)
+				o.take_damage(4.0 * damage_mult(), Vector2.ZERO)
+				hits += 1
 
 
 ## Активна ли синергия (собраны все нужные перки).
@@ -562,6 +592,7 @@ func _fire_laser(w: Dictionary) -> void:
 		var p := Geometry2D.get_closest_point_to_segment(e.global_position, from, to)
 		if p.distance_to(e.global_position) < e.radius + 10.0:
 			e.take_damage(float(w["damage"]) * damage_mult(), aim_dir)
+			on_hit(e)
 	FX.laser(from, to, w["color"], 10.0)
 
 
@@ -574,6 +605,7 @@ func _swing(w: Dictionary) -> void:
 		var to_e: Vector2 = e.global_position - global_position
 		if to_e.length() < _slash_range + e.radius and absf(aim_dir.angle_to(to_e)) < max_angle:
 			e.take_damage(float(w["damage"]) * damage_mult(), to_e.normalized())
+			on_hit(e)
 	# Меч уничтожает вражеские пули
 	for b in get_tree().get_nodes_in_group("enemy_bullets"):
 		var to_b: Vector2 = b.global_position - global_position

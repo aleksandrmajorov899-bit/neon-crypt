@@ -60,6 +60,9 @@ func _ready() -> void:
 	var story := UiKit.button("Предыстория")
 	story.pressed.connect(func(): get_tree().change_scene_to_file("res://scenes/story.tscn"))
 	_add_centered(story)
+	var lab := UiKit.button("Лаборатория")
+	lab.pressed.connect(_show_lab)
+	_add_centered(lab)
 	var ach := UiKit.button("Достижения")
 	ach.pressed.connect(_show_achievements)
 	_add_centered(ach)
@@ -74,7 +77,7 @@ func _ready() -> void:
 	var rec := "Рекорд: %d    Лучший сектор: %d/%d    Побед: %d" % [Global.best_score, Global.best_floor, Global.FLOOR_COUNT, Global.wins]
 	_main_box.add_child(UiKit.label(rec, 20, Color(1, 1, 1, 0.6)))
 
-	var ver := UiKit.label("v1.6 · Godot 4", 14, Color(1, 1, 1, 0.35))
+	var ver := UiKit.label("v1.7 · Godot 4", 14, Color(1, 1, 1, 0.35))
 	ver.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	ver.offset_left = -200
 	ver.offset_top = -30
@@ -148,6 +151,42 @@ func _show_heroes() -> void:
 			Global.new_run()
 			get_tree().change_scene_to_file("res://scenes/intro.tscn"))
 		row.add_child(b)
+	_add_back(box, bg)
+
+
+## Лаборатория: вечные улучшения за ядра памяти (получаются в конце каждого забега).
+func _show_lab() -> void:
+	_main_box.visible = false
+	var bg := _panel_bg()
+	var box: VBoxContainer = bg.get_meta("box")
+	var title := UiKit.label("", 40, Color(0.5, 1.0, 0.8), 10)
+	box.add_child(title)
+	box.add_child(UiKit.label("Ядра памяти дают за каждый забег — даже неудачный", 18, Color(1, 1, 1, 0.55)))
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 14)
+	box.add_child(grid)
+	var buttons := {}
+	var refresh := func():
+		title.text = "ЛАБОРАТОРИЯ · ядер: %d" % Global.cores
+		for id in buttons:
+			var info: Dictionary = Global.LAB[id]
+			var lvl := Global.lab_level(id)
+			var cost := Global.lab_cost(id)
+			var b: Button = buttons[id]
+			b.text = "%s  [%d/%d]\n%s\n%s" % [info["name"], lvl, info["max"], info["desc"], "МАКСИМУМ" if cost < 0 else "цена: %d ядер" % cost]
+			b.disabled = cost < 0 or Global.cores < cost
+	for id in Global.LAB:
+		var b := UiKit.button("", 16)
+		b.custom_minimum_size = Vector2(330, 110)
+		b.pressed.connect(func():
+			if Global.lab_buy(id):
+				Sfx.play("pickup")
+				refresh.call())
+		grid.add_child(b)
+		buttons[id] = b
+	refresh.call()
 	_add_back(box, bg)
 
 

@@ -56,6 +56,19 @@ var burrowed := false          # руткит под землёй: неуязв�
 var _phase_t := 2.5
 var _aim_lock := Vector2.ZERO  # кейлоггер: зафиксированное направление выстрела
 var _trail_t := 0.0
+var event_boost := 1.0         # событие «Перегрузка»: быстрее и чаще стреляют
+var _burn_t := 0.0             # статусы от оружия игрока
+var _burn_tick := 0.0
+var _freeze_t := 0.0
+
+
+## Статусы от перков: burn — горение, freeze — заморозка.
+func apply_status(id: String) -> void:
+	match id:
+		"burn":
+			_burn_t = 3.0
+		"freeze":
+			_freeze_t = 1.5
 
 
 ## Оглушение (ультимейт игрока): враг замирает.
@@ -89,6 +102,8 @@ func _ready() -> void:
 func _init_stats() -> void:
 	var d: Dictionary = TYPES[kind]
 	var mult := (1.0 + 0.35 * (Global.floor_num - 1)) * Global.diff("hp")
+	if room != null and room.event == "mirror":
+		pass
 	if Global.game != null and Global.game.player != null and Global.game.player.perk("greedy") > 0:
 		mult *= 1.2   # проклятый перк «Жадный алгоритм»
 	max_hp = d["hp"] * mult
@@ -121,7 +136,19 @@ func _physics_process(delta: float) -> void:
 		return
 	_t += delta
 	# Сложность: дополнительно ускоряем таймер стрельбы (на лёгкой — замедляем)
-	_shoot_t -= delta * (Global.diff("fire") - 1.0)
+	_shoot_t -= delta * (Global.diff("fire") * event_boost - 1.0)
+	# Статусы: горение (урон со временем) и заморозка (замедление)
+	if _burn_t > 0.0:
+		_burn_t -= delta
+		_burn_tick -= delta
+		if _burn_tick <= 0.0:
+			_burn_tick = 0.5
+			take_damage(1.0, Vector2.ZERO)
+			FX.burst(global_position, Color(1.0, 0.5, 0.1), 3, 80.0, 0.3, 2.5)
+			if dead:
+				return
+	if _freeze_t > 0.0:
+		_freeze_t -= delta
 	_flash = maxf(0.0, _flash - delta * 5.0)
 	_pop = maxf(0.0, _pop - delta * 6.0)
 	if kind == "worm" and (_trail.is_empty() or _trail[0].distance_to(global_position) > 6.0):
@@ -136,6 +163,7 @@ func _physics_process(delta: float) -> void:
 	elif player != null:
 		desired = _ai(delta, player)
 	desired += _separation()
+	desired *= event_boost * (0.55 if _freeze_t > 0.0 else 1.0)
 	velocity = desired + _knock
 	_knock = _knock.move_toward(Vector2.ZERO, 1200.0 * delta)
 	if kind == "turret":
@@ -389,6 +417,8 @@ func _shoot(dir: Vector2, spd: float, col := Color(0, 0, 0, 0), dmg := 1.0) -> B
 			if kind != "boss":
 				b.seek = 0.9
 	b.setup(global_position + dir * (radius + 4.0), dir * spd * Global.diff("bullet"), dmg, c, 6.0, false)
+	if room != null and room.event == "mirror":
+		b.bounces = 1   # событие «Зеркало»
 	Global.game.entities.add_child(b)
 	return b
 
@@ -474,6 +504,10 @@ func _spawn_pickup(pickup_kind: String, value: int) -> void:
 # ---------- Отрисовка ----------
 func _draw() -> void:
 	var col := color.lerp(Color.WHITE, _flash)
+	if _freeze_t > 0.0:
+		col = col.lerp(Color(0.6, 0.9, 1.0), 0.6)
+	elif _burn_t > 0.0:
+		col = col.lerp(Color(1.0, 0.55, 0.1), 0.4)
 	_glow.modulate = Color(col, 0.45 + 0.35 * _flash)
 
 	# Тень

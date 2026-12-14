@@ -24,6 +24,9 @@ var _doors: Array[StaticBody2D] = []
 var _door_rects: Array[Rect2] = []
 var _waves: Array = []
 var _alive := 0
+var hazards_off := false   # опасности отключены взломом терминала
+var event := ""            # событие комнаты: overload / dark / mirror / timed
+var event_time := 0.0
 var _dmg_at_start := 0
 var _t := 0.0
 
@@ -58,8 +61,10 @@ func _ready() -> void:
 		_doors.append(body)
 		_door_rects.append(r)
 
-	if type == "start" or type == "treasure":
+	if type == "start" or type == "treasure" or type == "shop":
 		is_cleared = true
+	if type == "shop":
+		call_deferred("_populate_shop")
 	if type == "treasure":
 		call_deferred("_spawn_treasure")
 	if type == "combat":
@@ -137,9 +142,39 @@ func _start_combat() -> void:
 	elif type == "end":
 		hud.cinematic("УЗЕЛ СТРАЖА", "удержи позицию до конца атаки", Color(1.0, 0.55, 0.3), 1.4, 1.0)
 	else:
-		hud.show_message("Заражённый блок! Двери заблокированы", Color(1.0, 0.35, 0.4), 1.5)
+		_roll_event()
+		if event == "":
+			hud.show_message("Заражённый блок! Двери заблокированы", Color(1.0, 0.35, 0.4), 1.5)
 	await get_tree().create_timer(0.6, false).timeout
 	_spawn_wave()
+
+
+## Случайное событие комнаты (примерно каждая 4-я боевая комната).
+const EVENTS := {
+	"overload": ["ПЕРЕГРУЗКА", "враги быстрее — награда двойная", Color(1.0, 0.5, 0.2)],
+	"dark": ["ТЬМА", "свет только вокруг тебя", Color(0.6, 0.5, 1.0)],
+	"mirror": ["ЗЕРКАЛО", "пули врагов отскакивают от стен", Color(0.4, 0.9, 1.0)],
+	"timed": ["НА ВРЕМЯ", "зачисти за 35 секунд — получишь бонус", Color(1.0, 0.85, 0.3)],
+}
+
+
+func _roll_event() -> void:
+	if Global.autotest or randf() > 0.28:
+		return
+	var pool := EVENTS.keys()
+	if Global.quality == 0:
+		pool.erase("dark")   # без света «тьма» нечестна
+	event = pool.pick_random()
+	event_time = 35.0
+	var e: Array = EVENTS[event]
+	Global.game.hud.cinematic("СОБЫТИЕ: " + e[0], e[1], e[2], 1.4)
+	if event == "dark":
+		Global.game.set_darkness(true)
+
+
+func _process_event(delta: float) -> void:
+	if event == "timed" and in_combat and event_time > 0.0:
+		event_time -= delta
 
 
 func _set_doors(closed: bool) -> void:
@@ -225,6 +260,8 @@ func _spawn_enemy(k: String, pos: Vector2) -> void:
 			e.elite = true
 	e.room = self
 	e.position = pos
+	if event == "overload":
+		e.event_boost = 1.3
 	e.died.connect(_on_enemy_died)
 	Global.game.entities.add_child(e)
 
@@ -259,6 +296,13 @@ func _clear() -> void:
 	in_combat = false
 	is_cleared = true
 	_set_doors(false)
+	# Итоги события комнаты
+	if event == "dark":
+		Global.game.set_darkness(false)
+	if event == "overload" or (event == "timed" and event_time > 0.0):
+		for i in 8:
+			_spawn_pickup("data", rect.get_center() + Vector2(randf_range(-60, 60), randf_range(-40, 40)), 2)
+		Global.game.hud.show_message("Бонус события!", Color(1.0, 0.85, 0.3), 1.2)
 	Global.add_score(50)
 	cleared.emit(self)
 	if int(Global.stats.get("damage_taken", 0)) == _dmg_at_start:
@@ -291,6 +335,15 @@ func _clear() -> void:
 	Global.game.offer_perks()
 
 
+## Опасности работают только в бою и если не взломан терминал.
+func hazards_active() -> bool:
+	return in_combat and not hazards_off
+
+
+func _populate_shop() -> void:
+	Shop.populate(self)
+
+
 ## Бочки-«битые файлы» и лазерные ловушки в боевых комнатах.
 func _spawn_props() -> void:
 	var c := rect.get_center()
@@ -305,6 +358,7 @@ func _spawn_props() -> void:
 		b.position = pos
 		Global.game.entities.add_child(b)
 	Hazards.populate(self)
+	Interactive.populate(self)
 	if Global.floor_num >= 3 and randf() < 0.35:
 		var trap := LaserTrap.new()
 		trap.room = self
@@ -371,6 +425,7 @@ func _draw_tutorial() -> void:
 
 # ---------- Отрисовка дверей ----------
 func _process(delta: float) -> void:
+	_process_event(delta)
 	if in_combat:
 		_t += delta
 		queue_redraw()

@@ -211,7 +211,7 @@ func offer_perks() -> void:
 			options.append(cursed)
 	if options.is_empty():
 		return
-	hud.show_perks(options, player.apply_perk)
+	hud.show_perks(options, player.apply_perk, true)
 
 
 func on_victory() -> void:
@@ -271,6 +271,12 @@ func apply_settings() -> void:
 func hitstop(duration: float) -> void:
 	Engine.time_scale = 0.05
 	Global.hitstop_until = maxi(Global.hitstop_until, Time.get_ticks_msec() + int(duration * 1000.0))
+
+
+## Событие «Тьма»: мир почти чёрный, освещён только фонарём героя.
+func set_darkness(on: bool) -> void:
+	_dark.color = Color(0.18, 0.18, 0.24) if on else Color(0.62, 0.64, 0.74)
+	_dark.visible = on or Global.quality >= 1
 
 
 ## Режим тревоги (вторая фаза босса): пол и фон краснеют, музыка ускоряется.

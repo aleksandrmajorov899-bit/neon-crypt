@@ -23,7 +23,7 @@ func _phase() -> float:
 
 
 func is_on() -> bool:
-	return room.in_combat and _phase() >= 0.6
+	return room.hazards_active() and _phase() >= 0.6
 
 
 func _process(delta: float) -> void:
@@ -45,7 +45,7 @@ func _draw() -> void:
 	for pt in [from, to]:
 		draw_rect(Rect2(pt - Vector2(9, 9), Vector2(18, 18)), Color(0.15, 0.02, 0.04))
 		draw_rect(Rect2(pt - Vector2(9, 9), Vector2(18, 18)), col, false, 2.0)
-	if not room.in_combat:
+	if not room.hazards_active():
 		return
 	var ph := _phase()
 	if ph >= 0.6:

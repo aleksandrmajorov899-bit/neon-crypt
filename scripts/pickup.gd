@@ -97,7 +97,8 @@ func _collect(p: Player) -> void:
 		Sfx.play("pickup", 0.15)
 		FX.burst(global_position, Color(0.3, 0.6, 1.0), 6, 100.0, 0.25)
 	elif kind == "data":
-		Global.add_data(value * (2 if p.perk("greedy") > 0 else 1))
+		var dv := float(value) * (2.0 if p.perk("greedy") > 0 else 1.0) * (1.0 + 0.2 * Global.lab_level("data"))
+		Global.add_data(int(dv) + (1 if randf() < dv - int(dv) else 0))
 		Sfx.play("pickup", 0.3)
 		FX.burst(global_position, Color(0.4, 1.0, 0.9), 4, 90.0, 0.2, 2.0)
 	elif kind == "health":

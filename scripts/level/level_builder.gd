@@ -115,6 +115,7 @@ static func _room_rect(cell: Vector2i, type: String) -> Rect2:
 		"start": size = Vector2(576, 384)
 		"end": size = Vector2(896, 576)
 		"treasure": size = Vector2(512, 384)
+		"shop": size = Vector2(704, 448)
 		_: size = COMBAT_SIZES.pick_random()
 	var center := Vector2(cell) * PITCH
 	return Rect2(center - size / 2, size)

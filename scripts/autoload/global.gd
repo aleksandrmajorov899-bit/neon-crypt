@@ -57,6 +57,38 @@ var barrels_total := 0
 # Статистика забега
 var stats: Dictionary = {}
 var _toast_layer: CanvasLayer
+# --- Лаборатория: вечная прокачка за «ядра памяти» ---
+var cores := 0
+var lab: Dictionary = {}
+var last_cores := 0
+const LAB := {
+	"hp":     {"name": "Резервный сектор", "desc": "+1 к макс. целостности на старте", "max": 3, "cost": [10, 20, 30]},
+	"energy": {"name": "Ёмкий аккумулятор", "desc": "+30 к макс. энергии на старте", "max": 3, "cost": [8, 16, 24]},
+	"data":   {"name": "Сжатие данных", "desc": "+20% фрагментов данных", "max": 3, "cost": [12, 24, 36]},
+	"ult":    {"name": "Прогретый сканер", "desc": "забег начинается с 50% заряда ультимейта", "max": 1, "cost": [25]},
+	"perk":   {"name": "Предустановка", "desc": "случайный перк в начале забега", "max": 1, "cost": [40]},
+	"reroll": {"name": "Второе мнение", "desc": "можно перебросить выбор перков (1 раз)", "max": 1, "cost": [30]},
+}
+
+
+func lab_level(id: String) -> int:
+	return int(lab.get(id, 0))
+
+
+func lab_cost(id: String) -> int:
+	var lvl := lab_level(id)
+	var costs: Array = LAB[id]["cost"]
+	return -1 if lvl >= int(LAB[id]["max"]) else int(costs[lvl])
+
+
+func lab_buy(id: String) -> bool:
+	var c := lab_cost(id)
+	if c < 0 or cores < c:
+		return false
+	cores -= c
+	lab[id] = lab_level(id) + 1
+	save_game()
+	return true
 var vibration := true      # настройка: вибрация
 var music_volume := 0.8    # настройка: громкость музыки 0..1
 var sfx_volume := 1.0      # настройка: громкость звуков 0..1
@@ -107,6 +139,12 @@ func _ready() -> void:
 	if OS.has_feature("web") and DisplayServer.is_touchscreen_available():
 		_setup_rotate_hint()
 	# Режим автотеста для разработчика: godot --path . -- --autotest
+	if "--uishots5" in OS.get_cmdline_user_args():
+		autotest = true
+		add_child(load("res://tests/ui_shots5.gd").new())
+	if "--uishots4" in OS.get_cmdline_user_args():
+		autotest = true
+		add_child(load("res://tests/ui_shots4.gd").new())
 	if "--uishots3" in OS.get_cmdline_user_args():
 		autotest = true
 		add_child(load("res://tests/ui_shots3.gd").new())
@@ -334,6 +372,9 @@ func _toast(title: String, text: String) -> void:
 
 ## Завершить забег, обновить рекорды. Возвращает true, если поставлен новый рекорд.
 func finish_run(won: bool) -> bool:
+	# Ядра памяти за забег — тратятся в Лаборатории
+	last_cores = score / 150 + data / 3 + (10 if won else 0)
+	cores += last_cores
 	var record := score > best_score
 	if record:
 		best_score = score
@@ -356,6 +397,8 @@ func save_game() -> void:
 	cfg.set_value("progress", "achievements", achievements.keys())
 	cfg.set_value("progress", "heroes_played", heroes_played.keys())
 	cfg.set_value("progress", "barrels_total", barrels_total)
+	cfg.set_value("progress", "cores", cores)
+	cfg.set_value("progress", "lab", lab)
 	for k in SETTING_KEYS:
 		cfg.set_value("settings", k, get(k))
 	cfg.save(SAVE_PATH)
@@ -374,6 +417,8 @@ func load_save() -> void:
 	for id in cfg.get_value("progress", "heroes_played", []):
 		heroes_played[id] = true
 	barrels_total = cfg.get_value("progress", "barrels_total", 0)
+	cores = cfg.get_value("progress", "cores", 0)
+	lab = cfg.get_value("progress", "lab", {})
 	for k in SETTING_KEYS:
 		set(k, cfg.get_value("settings", k, get(k)))
 

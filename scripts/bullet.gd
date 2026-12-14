@@ -113,6 +113,8 @@ func _on_body_entered(body: Node) -> void:
 		_hit.append(body)
 		pierce -= 1
 		body.take_damage(damage, velocity.normalized())
+		if Global.game != null:
+			Global.game.player.on_hit(body)
 		FX.burst(global_position, color, 5, 140.0, 0.2, 2.5)
 		return
 	_dead = true
@@ -122,6 +124,8 @@ func _on_body_entered(body: Node) -> void:
 		body.take_damage(damage, velocity.normalized())
 		if effect != "" and body is Player:
 			body.add_debuff(effect, effect_time)
+		if from_player and body is Enemy and Global.game != null:
+			Global.game.player.on_hit(body)
 		if split > 0 and body is Enemy:
 			_split()
 	FX.burst(global_position, color, 7, 160.0, 0.25, 2.5)
