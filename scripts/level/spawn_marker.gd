@@ -15,13 +15,16 @@ func _ready() -> void:
 	z_index = 1
 	if big:
 		duration = 1.4
+	var g := FX.make_glow(Color(color, 0.5), 90.0 if big else 40.0)
+	add_child(g)
 
 
 func _process(delta: float) -> void:
 	_t += delta
 	if _t >= duration:
 		finished.emit()
-		FX.burst(global_position, color, 10, 160.0, 0.3)
+		FX.burst(global_position, color, 14, 200.0, 0.35)
+		FX.flash(global_position, color, 70.0, 0.25)
 		queue_free()
 		return
 	queue_redraw()

@@ -16,6 +16,12 @@ var _score_label: Label
 var _msg: Label
 var _msg_tween: Tween
 var _fade_rect: ColorRect
+var _glitch_mat: ShaderMaterial
+var _bar_top: ColorRect
+var _bar_bottom: ColorRect
+var _title: Label
+var _subtitle: Label
+var _cine_tween: Tween
 var _overlay: Control = null
 var _overlay_kind := ""
 
@@ -88,10 +94,47 @@ func _ready() -> void:
 	_msg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_msg)
 
+	# Кинематографичные полосы сверху и снизу + крупный титр
+	_bar_top = ColorRect.new()
+	_bar_top.color = Color.BLACK
+	_bar_top.anchor_right = 1.0
+	_bar_top.offset_bottom = 0
+	_bar_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_bar_top)
+	_bar_bottom = ColorRect.new()
+	_bar_bottom.color = Color.BLACK
+	_bar_bottom.anchor_top = 1.0
+	_bar_bottom.anchor_bottom = 1.0
+	_bar_bottom.anchor_right = 1.0
+	_bar_bottom.offset_top = 0
+	_bar_bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_bar_bottom)
+	_title = UiKit.label("", 84, Color.WHITE, 24)
+	_title.anchor_right = 1.0
+	_title.anchor_top = 0.5
+	_title.anchor_bottom = 0.5
+	_title.offset_top = -80
+	_title.offset_bottom = 20
+	_title.modulate.a = 0.0
+	_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_title)
+	_subtitle = UiKit.label("", 28, Color(1, 1, 1, 0.85))
+	_subtitle.anchor_right = 1.0
+	_subtitle.anchor_top = 0.5
+	_subtitle.anchor_bottom = 0.5
+	_subtitle.offset_top = 24
+	_subtitle.offset_bottom = 64
+	_subtitle.modulate.a = 0.0
+	_subtitle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_subtitle)
+
+	# Глитч-переход (шейдер glitch.gdshader поверх всего)
 	_fade_rect = ColorRect.new()
-	_fade_rect.color = Color(0, 0, 0, 0)
 	_fade_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_glitch_mat = ShaderMaterial.new()
+	_glitch_mat.shader = load("res://shaders/glitch.gdshader")
+	_fade_rect.material = _glitch_mat
 	add_child(_fade_rect)
 
 
@@ -131,13 +174,49 @@ func show_message(text: String, color := Color.WHITE, duration := 2.0) -> void:
 	_msg_tween.tween_property(_msg, "modulate:a", 0.0, 0.5)
 
 
-## Затемнение экрана, вызов callback в темноте, затем проявление.
+## Глитч-переход: экран «ломается» до чёрного, вызывается callback, затем картинка «собирается».
 func fade(callback: Callable) -> void:
 	var tw := create_tween()
-	tw.tween_property(_fade_rect, "color:a", 1.0, 0.35)
+	tw.tween_method(_set_glitch, 0.0, 1.0, 0.5)
 	tw.tween_callback(callback)
-	tw.tween_interval(0.1)
-	tw.tween_property(_fade_rect, "color:a", 0.0, 0.45)
+	tw.tween_interval(0.15)
+	tw.tween_method(_set_glitch, 1.0, 0.0, 0.6)
+
+
+func _set_glitch(v: float) -> void:
+	_glitch_mat.set_shader_parameter("amount", v)
+
+
+## Кинематографичная заставка: полосы сверху/снизу, «удар» крупного титра, наезд камеры.
+func cinematic(title: String, subtitle: String, color: Color, duration := 2.4, zoom := 0.0) -> void:
+	if _cine_tween != null:
+		_cine_tween.kill()
+	_title.text = title
+	_title.add_theme_color_override("font_color", color)
+	_title.add_theme_color_override("font_outline_color", Color(color, 0.35))
+	_subtitle.text = subtitle
+	_title.pivot_offset = Vector2(get_viewport().get_visible_rect().size.x / 2.0, 50)
+	_title.scale = Vector2(2.2, 2.2)
+	var bar_h := 84.0
+	var tw := create_tween()
+	_cine_tween = tw
+	tw.set_parallel(true)
+	tw.tween_property(_bar_top, "offset_bottom", bar_h, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_bar_bottom, "offset_top", -bar_h, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_title, "modulate:a", 1.0, 0.15).set_delay(0.2)
+	tw.tween_property(_title, "scale", Vector2.ONE, 0.3).set_delay(0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_subtitle, "modulate:a", 1.0, 0.3).set_delay(0.5)
+	tw.tween_callback(func(): FX.shake(8.0)).set_delay(0.45)
+	if zoom > 0.0:
+		tw.tween_property(game.camera, "zoom", Vector2(zoom, zoom), 0.6).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.chain().tween_interval(duration)
+	tw.chain().set_parallel(true)
+	tw.tween_property(_bar_top, "offset_bottom", 0.0, 0.4)
+	tw.tween_property(_bar_bottom, "offset_top", 0.0, 0.4)
+	tw.tween_property(_title, "modulate:a", 0.0, 0.3)
+	tw.tween_property(_subtitle, "modulate:a", 0.0, 0.3)
+	if zoom > 0.0:
+		tw.tween_property(game.camera, "zoom", Vector2(1.2, 1.2), 0.8).set_trans(Tween.TRANS_CUBIC)
 
 
 # ---------- Пауза и финальные экраны ----------
@@ -227,42 +306,82 @@ func _close_overlay() -> void:
 
 
 # =====================================================================
-## Панель характеристик игрока (рисуется через _draw).
+## Панель характеристик игрока (рисуется через _draw): скошенные неоновые полоски с иконками.
 class StatsPanel extends Control:
 	var player: Player
+	var _t := 0.0
+	var _shown_hp := 6.0
+
+	func _process(delta: float) -> void:
+		_t += delta
+		if player != null:
+			_shown_hp = move_toward(_shown_hp, float(player.hp), delta * 3.0)
 
 	func _draw() -> void:
 		if player == null:
 			return
-		draw_rect(Rect2(-10, -8, 330, 150), Color(0, 0, 0, 0.35))
-		_bar(0.0, "HP", player.hp, player.max_hp, Color(1.0, 0.3, 0.38), true)
-		_bar(26.0, "ЩИТ", player.shield, player.max_shield, Color(0.6, 0.78, 1.0), true)
-		_bar(52.0, "ЭН", player.energy, player.max_energy, Color(0.25, 0.6, 1.0), false)
-		var font := ThemeDB.fallback_font
+		# Подложка-панель со скосом
+		var bg := PackedVector2Array([Vector2(-12, -8), Vector2(330, -8), Vector2(306, 148), Vector2(-12, 148)])
+		draw_colored_polygon(bg, Color(0.0, 0.02, 0.05, 0.55))
+		draw_polyline(PackedVector2Array([Vector2(330, -8), Vector2(306, 148), Vector2(-12, 148)]), Color(0.3, 0.9, 1.0, 0.35), 1.5)
+		var low := player.hp <= 2 and int(_t * 4.0) % 2 == 0
+		_bar(0.0, "heart", player.hp, player.max_hp, Color(1.0, 0.25, 0.4) if not low else Color.WHITE, true, _shown_hp)
+		_bar(28.0, "shield", player.shield, player.max_shield, Color(0.55, 0.8, 1.0), true, -1.0)
+		_bar(56.0, "bolt", player.energy, player.max_energy, Color(0.3, 0.6, 1.0), false, -1.0)
+		# Карточки оружия
 		for i in player.weapons.size():
 			var w: Dictionary = Weapons.DATA[player.weapons[i]]
 			var active := i == player.current
+			var col: Color = w["color"] if active else Color(0.55, 0.6, 0.7, 0.6)
+			var x := 0.0 + i * 152.0
+			var card := Rect2(x, 90, 146, 44)
+			draw_rect(card, Color(col, 0.16 if active else 0.06))
+			draw_rect(card, Color(col, 0.9 if active else 0.4), false, 2.0 if active else 1.0)
 			var cost: int = w["cost"]
-			var text := "%s%s   %s" % ["> " if active else "   ", w["name"], ("%d эн" % cost) if cost > 0 else "беск."]
-			var col: Color = w["color"] if active else Color(0.6, 0.6, 0.7, 0.7)
-			draw_string(font, Vector2(0, 100 + i * 24), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 19 if active else 16, col)
+			draw_string(FX.font, Vector2(x + 8, 110), w["name"], HORIZONTAL_ALIGNMENT_LEFT, 136, 15, col)
+			draw_string(FX.font, Vector2(x + 8, 128), ("%d энергии" % cost) if cost > 0 else "бесконечно", HORIZONTAL_ALIGNMENT_LEFT, 136, 12, Color(col, 0.75))
+			if active:
+				draw_rect(Rect2(x, 90, 4, 44), col)
 
-	func _bar(y: float, title: String, v: int, mx: int, col: Color, segmented: bool) -> void:
-		var font := ThemeDB.fallback_font
-		var x := 48.0
-		var w := 200.0
+	func _bar(y: float, icon: String, v: int, mx: int, col: Color, segmented: bool, ghost: float) -> void:
+		_icon(Vector2(12, y + 10), icon, col)
+		var x := 32.0
+		var w := 210.0
 		var h := 18.0
-		draw_string(font, Vector2(0, y + 15), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, col)
-		draw_rect(Rect2(x, y, w, h), Color(0, 0, 0, 0.6))
+		var sk := 8.0   # скос
+		draw_colored_polygon(_para(x, y, w, h, sk), Color(0, 0, 0, 0.6))
 		if segmented:
 			var seg := w / mx
 			for i in mx:
-				var r := Rect2(x + i * seg + 1, y + 1, seg - 2, h - 2)
-				draw_rect(r, col if i < v else Color(col, 0.12))
+				var filled := i < v
+				var c := col if filled else Color(col, 0.1)
+				if not filled and ghost > float(i):
+					c = Color(1, 1, 1, 0.5)   # «тающий» след потерянного здоровья
+				draw_colored_polygon(_para(x + i * seg + 2, y + 2, seg - 4, h - 4, sk * 0.8), c)
 		else:
-			draw_rect(Rect2(x, y, w * float(v) / mx, h), col)
-		draw_rect(Rect2(x, y, w, h), Color(col, 0.7), false, 1.5)
-		draw_string(font, Vector2(x + w + 8, y + 15), "%d/%d" % [v, mx], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color.WHITE)
+			var k := float(v) / mx
+			if k > 0.0:
+				draw_colored_polygon(_para(x + 2, y + 2, (w - 4) * k, h - 4, sk * 0.8), col)
+		var outline := _para(x, y, w, h, sk)
+		outline.append(outline[0])
+		draw_polyline(outline, Color(col, 0.8), 1.5, true)
+		draw_string(FX.font, Vector2(x + w + 12, y + 15), "%d" % v, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.WHITE)
+		draw_string(FX.font, Vector2(x + w + 12 + (str(v).length() * 10.0), y + 15), "/%d" % mx, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.5))
+
+	## Параллелограмм (скошенный прямоугольник).
+	func _para(x: float, y: float, w: float, h: float, sk: float) -> PackedVector2Array:
+		return PackedVector2Array([Vector2(x + sk, y), Vector2(x + w + sk, y), Vector2(x + w, y + h), Vector2(x, y + h)])
+
+	func _icon(c: Vector2, icon: String, col: Color) -> void:
+		match icon:
+			"heart":
+				draw_circle(c + Vector2(-4, -2), 4.5, col)
+				draw_circle(c + Vector2(4, -2), 4.5, col)
+				draw_colored_polygon(PackedVector2Array([c + Vector2(-8.5, -1), c + Vector2(8.5, -1), c + Vector2(0, 9)]), col)
+			"shield":
+				draw_colored_polygon(PackedVector2Array([c + Vector2(-8, -8), c + Vector2(8, -8), c + Vector2(8, 1), c + Vector2(0, 9), c + Vector2(-8, 1)]), col)
+			"bolt":
+				draw_colored_polygon(PackedVector2Array([c + Vector2(2, -10), c + Vector2(-6, 2), c + Vector2(0, 2), c + Vector2(-2, 10), c + Vector2(6, -2), c + Vector2(0, -2)]), col)
 
 
 ## Мини-карта: показывает посещённые комнаты и соседние с ними.
@@ -316,7 +435,7 @@ class BossBar extends Control:
 	var value := 1.0
 
 	func _draw() -> void:
-		var font := ThemeDB.fallback_font
+		var font := FX.font
 		var col := Color(1.0, 0.25, 0.7) if value > 0.5 else Color(1.0, 0.2, 0.25)
 		draw_string(font, Vector2(0, 14), "ЯДРО ВИРУСА  ROT.core", HORIZONTAL_ALIGNMENT_CENTER, size.x, 17, col)
 		var r := Rect2(0, 20, size.x, 16)

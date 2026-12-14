@@ -14,10 +14,14 @@ static func button(text: String, font_size := 30) -> Button:
 	normal.bg_color = Color(0.03, 0.08, 0.14, 0.92)
 	normal.border_color = CYAN
 	normal.set_border_width_all(2)
-	normal.set_corner_radius_all(8)
+	normal.skew = Vector2(0.22, 0.0)          # скошенные кнопки
+	normal.shadow_color = Color(CYAN, 0.18)   # мягкое свечение вокруг
+	normal.shadow_size = 8
 	var hover: StyleBoxFlat = normal.duplicate()
 	hover.bg_color = Color(0.06, 0.2, 0.3, 0.95)
 	hover.border_color = Color(0.7, 1.0, 1.0)
+	hover.shadow_color = Color(CYAN, 0.45)
+	hover.shadow_size = 14
 	var pressed: StyleBoxFlat = normal.duplicate()
 	pressed.bg_color = Color(0.1, 0.35, 0.45)
 	b.add_theme_stylebox_override("normal", normal)

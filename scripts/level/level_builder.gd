@@ -16,24 +16,23 @@ static func palette(floor_num: int) -> Dictionary:
 	match floor_num:
 		2:
 			return {
-				"bg": Color(0.015, 0.04, 0.03), "floor": Color(0.03, 0.085, 0.065),
-				"grid": Color(0.1, 0.45, 0.3, 0.3), "wall": Color(0.01, 0.05, 0.035), "edge": Color(0.3, 1.0, 0.55),
+				"bg": Color(0.008, 0.02, 0.015), "floor": Color(0.012, 0.04, 0.03),
+				"grid": Color(0.07, 0.38, 0.25), "wall": Color(0.01, 0.045, 0.03), "edge": Color(0.3, 1.0, 0.55),
 			}
 		3:
 			return {
-				"bg": Color(0.04, 0.01, 0.04), "floor": Color(0.085, 0.03, 0.085),
-				"grid": Color(0.5, 0.12, 0.45, 0.3), "wall": Color(0.05, 0.01, 0.05), "edge": Color(1.0, 0.3, 0.8),
+				"bg": Color(0.02, 0.005, 0.02), "floor": Color(0.04, 0.012, 0.04),
+				"grid": Color(0.4, 0.08, 0.36), "wall": Color(0.05, 0.01, 0.045), "edge": Color(1.0, 0.3, 0.8),
 			}
 	return {
-		"bg": Color(0.02, 0.027, 0.06), "floor": Color(0.035, 0.065, 0.12),
-		"grid": Color(0.1, 0.28, 0.5, 0.3), "wall": Color(0.015, 0.035, 0.07), "edge": Color(0.2, 0.85, 1.0),
+		"bg": Color(0.008, 0.012, 0.03), "floor": Color(0.015, 0.03, 0.06),
+		"grid": Color(0.08, 0.25, 0.5), "wall": Color(0.015, 0.03, 0.065), "edge": Color(0.2, 0.85, 1.0),
 	}
 
 
 static func build(parent: Node2D, layout: Dictionary, pal: Dictionary) -> Array:
 	var view := LevelView.new()
 	view.palette = pal
-	parent.add_child(view)
 
 	var rooms: Array = []
 	var by_cell := {}
@@ -95,6 +94,8 @@ static func build(parent: Node2D, layout: Dictionary, pal: Dictionary) -> Array:
 	parent.add_child(body)
 
 	view.walls = walls
+	parent.add_child(view)   # добавляем после заполнения: в _ready() создаются пол и свечение
+	parent.move_child(view, 0)
 	for room in rooms:
 		parent.add_child(room)
 	return rooms

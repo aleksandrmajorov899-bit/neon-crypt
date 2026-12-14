@@ -15,6 +15,8 @@ var _t := 0.0
 var _packets: Array = []
 var _main_box: VBoxContainer
 var _help: Control = null
+var _title_layers: Array = []
+var _glitch_t := 0.0
 
 
 func _ready() -> void:
@@ -35,7 +37,15 @@ func _ready() -> void:
 	_main_box.add_theme_constant_override("separation", 14)
 	center.add_child(_main_box)
 
-	_main_box.add_child(UiKit.label("NEON CRYPT", 100, UiKit.CYAN, 22))
+	# Глитч-заголовок: три копии текста (голубая, пурпурная, белая), которые иногда «рвутся»
+	var title_box := Control.new()
+	title_box.custom_minimum_size = Vector2(900, 120)
+	_main_box.add_child(title_box)
+	for c in [Color(1.0, 0.2, 0.7, 0.8), Color(0.2, 0.9, 1.0, 0.8), Color(0.85, 1.0, 1.0)]:
+		var l := UiKit.label("NEON CRYPT", 104, c, 18 if c.b > 0.95 and c.r > 0.8 else 0)
+		l.set_anchors_preset(Control.PRESET_FULL_RECT)
+		title_box.add_child(l)
+		_title_layers.append(l)
 	_main_box.add_child(UiKit.label("антивирус против цифровой заразы", 26, Color(0.75, 0.85, 1.0)))
 	var spacer := Control.new()
 	spacer.custom_minimum_size = Vector2(0, 24)
@@ -55,7 +65,7 @@ func _ready() -> void:
 	var rec := "Рекорд: %d    Лучший сектор: %d/%d    Побед: %d" % [Global.best_score, Global.best_floor, Global.FLOOR_COUNT, Global.wins]
 	_main_box.add_child(UiKit.label(rec, 20, Color(1, 1, 1, 0.6)))
 
-	var ver := UiKit.label("v1.0 · Godot 4", 14, Color(1, 1, 1, 0.35))
+	var ver := UiKit.label("v1.1 · Godot 4", 14, Color(1, 1, 1, 0.35))
 	ver.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	ver.offset_left = -200
 	ver.offset_top = -30
@@ -109,6 +119,16 @@ func _show_help() -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
+	# Глитч заголовка: изредка слои разъезжаются
+	_glitch_t -= delta
+	var amp := 2.0
+	if _glitch_t <= 0.0:
+		_glitch_t = randf_range(1.5, 3.5)
+	if _glitch_t < 0.18:
+		amp = 14.0
+	if _title_layers.size() == 3:
+		_title_layers[0].position = Vector2(randf_range(-amp, amp), randf_range(-amp, amp) * 0.3)
+		_title_layers[1].position = Vector2(randf_range(-amp, amp), randf_range(-amp, amp) * 0.3)
 	var s := get_viewport_rect().size
 	for p in _packets:
 		p["pos"].x += p["speed"] * delta
@@ -137,6 +157,12 @@ func _draw() -> void:
 		var col := Color(0.3, 0.9, 1.0, 0.35) if int(sz) % 2 == 0 else Color(1.0, 0.3, 0.7, 0.3)
 		draw_rect(Rect2(pos - Vector2(sz, sz) / 2, Vector2(sz, sz)), col)
 		draw_line(pos - Vector2(sz * 4, 0), pos, Color(col, 0.15), 2.0)
+	# Герой NEON-1 медленно вращается в центре на фоне
+	var hc := Vector2(s.x / 2, s.y / 2 + 10)
+	for i in 3:
+		var rr := 150.0 + i * 38.0
+		var a0 := _t * (0.4 + i * 0.25) * (1.0 if i % 2 == 0 else -1.0)
+		draw_arc(hc, rr, a0, a0 + PI * 1.2, 48, Color(0.3, 0.9, 1.0, 0.12 - i * 0.03), 3.0, true)
 	# Большой шестиугольник-эмблема на фоне
 	var c := Vector2(s.x / 2, s.y / 2)
 	var pts := PackedVector2Array()

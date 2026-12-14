@@ -43,6 +43,10 @@ var _slash_dir := Vector2.RIGHT
 var _slash_range := 70.0
 var _anim := 0.0
 var _no_energy_msg := 0.0
+var _kick := 0.0          # отдача оружия (сдвиг назад после выстрела)
+var _ghost_t := 0.0
+var _thrusters: CPUParticles2D
+var _glow: Sprite2D
 
 
 func _ready() -> void:
@@ -56,6 +60,31 @@ func _ready() -> void:
 	cs.shape = shape
 	add_child(cs)
 	z_index = 5
+
+	# Пятно света вокруг героя (освещает пол) и ореол корпуса
+	var light := FX.make_glow(Color(0.25, 0.85, 1.0, 0.16), 260.0)
+	add_child(light)
+	_glow = FX.make_glow(Color(0.3, 0.9, 1.0, 0.55), 46.0)
+	add_child(_glow)
+
+	# Частицы реактивных двигателей
+	_thrusters = CPUParticles2D.new()
+	_thrusters.material = FX.add_mat
+	_thrusters.show_behind_parent = true
+	_thrusters.amount = 24
+	_thrusters.lifetime = 0.35
+	_thrusters.local_coords = false
+	_thrusters.spread = 18.0
+	_thrusters.gravity = Vector2.ZERO
+	_thrusters.initial_velocity_min = 60.0
+	_thrusters.initial_velocity_max = 120.0
+	_thrusters.scale_amount_min = 2.0
+	_thrusters.scale_amount_max = 4.0
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(0.7, 1.0, 1.0, 0.9))
+	ramp.set_color(1, Color(0.1, 0.4, 1.0, 0.0))
+	_thrusters.color_ramp = ramp
+	add_child(_thrusters)
 
 
 # --------- Сохранение состояния между секторами ---------
@@ -88,6 +117,7 @@ func _physics_process(delta: float) -> void:
 	_dash_cd -= delta
 	_slash_t -= delta
 	_no_energy_msg -= delta
+	_kick = move_toward(_kick, 0.0, delta * 8.0)
 	_since_hit += delta
 	_regen_shield(delta)
 
@@ -111,9 +141,20 @@ func _physics_process(delta: float) -> void:
 	if _dash_t > 0.0:
 		_dash_t -= delta
 		velocity = _dash_dir * DASH_SPEED
+		_ghost_t -= delta
+		if _ghost_t <= 0.0:
+			_ghost_t = 0.03
+			_spawn_ghost()
 	else:
 		velocity = velocity.lerp(input * SPEED, minf(1.0, delta * 14.0))
 	move_and_slide()
+
+	# Двигатели работают при движении и бьют назад
+	_thrusters.emitting = velocity.length() > 40.0
+	if _thrusters.emitting:
+		_thrusters.direction = -velocity.normalized()
+		_thrusters.position = -velocity.normalized() * 12.0
+	_glow.modulate.a = 0.45 + 0.1 * sin(_anim * 5.0)
 
 	_update_aim()
 
@@ -220,6 +261,10 @@ func _try_fire() -> void:
 			_swing(w)
 	Sfx.play(w["sfx"])
 	FX.shake(w["shake"])
+	_kick = 1.0
+	if kind != "melee":
+		FX.flash(global_position + aim_dir * (24.0 + float(w["length"])), w["color"], 34.0, 0.08)
+		velocity -= aim_dir * float(w["shake"]) * 18.0   # отдача толкает героя назад
 
 
 func _fire_bullets(w: Dictionary, is_rocket: bool) -> void:
@@ -293,8 +338,13 @@ func take_damage(amount: float, dir := Vector2.ZERO) -> void:
 	hp -= dmg
 	_invuln = 0.8
 	velocity += dir * 260.0
-	FX.shake(8.0)
-	FX.burst(global_position, Color(1.0, 0.3, 0.35), 12, 200.0)
+	FX.shake(9.0)
+	FX.hitstop(0.07)
+	FX.burst(global_position, Color(1.0, 0.3, 0.35), 14, 220.0)
+	FX.flash(global_position, Color(1.0, 0.2, 0.3), 90.0, 0.25)
+	FX.shockwave(global_position, 0.5)
+	if Global.game != null:
+		Global.game.damage_flash()
 	Sfx.play("hurt")
 	if hp <= 0:
 		hp = 0
@@ -321,42 +371,122 @@ func add_energy(amount: int) -> void:
 
 
 # --------- Отрисовка (всё рисуется кодом) ---------
-func _draw() -> void:
-	var col := Color(0.2, 0.95, 1.0)
-	if _invuln > 0.0 and int(_anim * 20.0) % 2 == 0:
-		col = Color(1, 1, 1, 0.35)
-	var bob := Vector2(0, sin(_anim * 12.0) * 1.5) if velocity.length() > 30.0 else Vector2.ZERO
+## «Призрак» при рывке: контур героя, который быстро гаснет.
+func _spawn_ghost() -> void:
+	var g := Ghost.new()
+	g.position = global_position
+	g.material = FX.add_mat
+	Global.game.entities.add_child(g)
 
-	# След от рывка
-	if _dash_t > 0.0:
-		for i in 3:
-			draw_circle(-_dash_dir * (10.0 + i * 12.0), RADIUS * (0.9 - i * 0.2), Color(0.2, 0.9, 1.0, 0.25 - i * 0.07))
 
-	# Свечение и щит
-	draw_circle(bob, RADIUS * 2.0, Color(0.2, 0.9, 1.0, 0.08))
-	if shield > 0:
-		draw_arc(bob, RADIUS + 7.0, 0, TAU, 32, Color(0.55, 0.8, 1.0, 0.2 + 0.12 * shield), 2.0, true)
-
-	# Корпус — шестиугольник
+func _hex(center: Vector2, r: float, rot := PI / 6.0) -> PackedVector2Array:
 	var pts := PackedVector2Array()
 	for i in 6:
-		pts.append(bob + Vector2.from_angle(i * TAU / 6.0 + PI / 6.0) * RADIUS)
-	draw_colored_polygon(pts, Color(0.02, 0.1, 0.16))
-	pts.append(pts[0])
-	draw_polyline(pts, col, 2.5, true)
+		pts.append(center + Vector2.from_angle(i * TAU / 6.0 + rot) * r)
+	return pts
+
+
+func _draw() -> void:
+	var cyan := Color(0.25, 0.95, 1.0)
+	var col := cyan
+	var hurt := _invuln > 0.0 and int(_anim * 20.0) % 2 == 0
+	if hurt:
+		col = Color(1.0, 0.4, 0.45)
+	var moving := velocity.length() > 30.0
+	var bob := Vector2(0, sin(_anim * 14.0) * 1.5) if moving else Vector2(0, sin(_anim * 3.0) * 1.0)
+	var tilt := clampf(velocity.x / SPEED, -1.0, 1.0) * 0.15
+
+	# Тень
+	draw_set_transform(Vector2(0, 15), 0.0, Vector2(1.0, 0.45))
+	draw_circle(Vector2.ZERO, RADIUS * 1.1, Color(0, 0, 0, 0.45))
+	draw_set_transform(bob, tilt, Vector2.ONE)
+
+	# Щит — вращающиеся сегменты
+	if shield > 0:
+		for i in shield:
+			var a := _anim * 1.6 + i * TAU / max_shield
+			draw_arc(Vector2.ZERO, RADIUS + 8.0, a, a + TAU / max_shield * 0.7, 10, Color(0.55, 0.8, 1.0, 0.75), 2.5, true)
+
+	# Корпус: внешний шестиугольник, броня, ядро
+	var outer := _hex(Vector2.ZERO, RADIUS)
+	draw_colored_polygon(outer, Color(0.02, 0.08, 0.13))
+	var inner := _hex(Vector2.ZERO, RADIUS * 0.62)
+	draw_colored_polygon(inner, Color(0.05, 0.2, 0.28))
+	outer.append(outer[0])
+	draw_polyline(outer, col, 2.5, true)
+	var core_r := 3.5 + sin(_anim * 6.0) * 0.8
+	draw_circle(Vector2.ZERO, core_r + 2.0, Color(col, 0.35))
+	draw_circle(Vector2.ZERO, core_r, Color.WHITE)
 
 	# Визор смотрит в сторону прицела
 	var side := aim_dir.orthogonal()
-	draw_line(bob + aim_dir * 5.0 + side * 6.0, bob + aim_dir * 5.0 - side * 6.0, col, 3.5, true)
+	var v0 := aim_dir * 6.0
+	draw_line(v0 + side * 7.0, v0 - side * 7.0, Color(col, 0.4), 6.0, true)
+	draw_line(v0 + side * 6.0, v0 - side * 6.0, Color.WHITE, 2.5, true)
 
-	# Оружие
-	var w: Dictionary = Weapons.DATA[weapons[current]]
-	var wl: float = w["length"]
-	draw_line(bob + aim_dir * 12.0, bob + aim_dir * (12.0 + wl), w["color"], 5.0, true)
+	# Оружие — у каждого своя форма
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	_draw_weapon()
 
 	# Удар мечом — дуга
 	if _slash_t > 0.0:
 		var a := _slash_dir.angle()
 		var alpha := _slash_t / 0.18
-		draw_arc(Vector2.ZERO, _slash_range, a - deg_to_rad(75), a + deg_to_rad(75), 24, Color(0.5, 1.0, 0.5, alpha), 6.0, true)
-		draw_arc(Vector2.ZERO, _slash_range * 0.75, a - deg_to_rad(60), a + deg_to_rad(60), 20, Color(1, 1, 1, alpha * 0.6), 3.0, true)
+		draw_arc(Vector2.ZERO, _slash_range, a - deg_to_rad(75), a + deg_to_rad(75), 28, Color(0.5, 1.0, 0.5, alpha), 10.0 * alpha + 2.0, true)
+		draw_arc(Vector2.ZERO, _slash_range * 0.8, a - deg_to_rad(60), a + deg_to_rad(60), 24, Color(1, 1, 1, alpha * 0.7), 3.0, true)
+
+
+func _draw_weapon() -> void:
+	var w: Dictionary = Weapons.DATA[weapons[current]]
+	var c: Color = w["color"]
+	var d := aim_dir
+	var s := d.orthogonal()
+	var base := d * (RADIUS - 2.0 - _kick * 5.0)
+	var dark := Color(0.04, 0.06, 0.1)
+	match weapons[current]:
+		"ping":
+			_quad(base - s * 4, base + d * 14 - s * 4, base + d * 14 + s * 4, base + s * 4, dark, c)
+		"shotgun":
+			_quad(base - s * 6, base + d * 18 - s * 6, base + d * 18 + s * 6, base + s * 6, dark, c)
+			draw_line(base + d * 18 - s * 3, base + d * 22 - s * 3, c, 2.5)
+			draw_line(base + d * 18 + s * 3, base + d * 22 + s * 3, c, 2.5)
+		"smg":
+			_quad(base - s * 3, base + d * 22 - s * 3, base + d * 22 + s * 3, base + s * 3, dark, c)
+			_quad(base + d * 6 + s * 3, base + d * 11 + s * 3, base + d * 11 + s * 10, base + d * 6 + s * 10, dark, c)
+		"laser":
+			_quad(base - s * 4, base + d * 20 - s * 2, base + d * 20 + s * 2, base + s * 4, dark, c)
+			draw_circle(base + d * 21, 4.0 + sin(_anim * 10.0), c)
+		"blade":
+			var tip := base + d * 34
+			draw_colored_polygon(PackedVector2Array([base - s * 4, tip, base + s * 4]), Color(c, 0.35))
+			draw_polyline(PackedVector2Array([base - s * 4, tip, base + s * 4]), c, 2.0, true)
+			draw_line(base - s * 8, base + s * 8, Color.WHITE, 3.0)
+		"rocket":
+			_quad(base - s * 7, base + d * 20 - s * 7, base + d * 20 + s * 7, base + s * 7, dark, c)
+			draw_circle(base + d * 20, 5.0, Color(1.0, 0.8, 0.4, 0.8))
+
+
+func _quad(a: Vector2, b: Vector2, c: Vector2, d: Vector2, fill: Color, line: Color) -> void:
+	var pts := PackedVector2Array([a, b, c, d])
+	draw_colored_polygon(pts, fill)
+	pts.append(a)
+	draw_polyline(pts, line, 2.0, true)
+
+
+class Ghost extends Node2D:
+	var _t := 0.0
+
+	func _ready() -> void:
+		z_index = 4
+
+	func _process(delta: float) -> void:
+		_t += delta * 4.0
+		if _t >= 1.0:
+			queue_free()
+		queue_redraw()
+
+	func _draw() -> void:
+		var pts := PackedVector2Array()
+		for i in 7:
+			pts.append(Vector2.from_angle(i * TAU / 6.0 + PI / 6.0) * 14.0 * (1.0 + _t * 0.3))
+		draw_polyline(pts, Color(0.3, 0.9, 1.0, 0.6 * (1.0 - _t)), 3.0, true)

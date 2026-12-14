@@ -37,6 +37,7 @@ func _ai(delta: float, player: Player) -> Vector2:
 		_enraged = true
 		color = Color(1.0, 0.15, 0.2)
 		FX.ring(global_position, 200.0, color, 0.6)
+		FX.shockwave(global_position, 1.5)
 		FX.popup(global_position + Vector2(0, -70), "ЯРОСТЬ!", color, 28)
 		Sfx.play("boss")
 		FX.shake(10.0)
@@ -116,14 +117,28 @@ func _next_pattern() -> void:
 func _drop() -> void:
 	FX.ring(global_position, 260.0, Color(1, 1, 1), 0.9)
 	FX.burst(global_position, color, 60, 520.0, 1.0, 5.0)
-	FX.shake(20.0)
+	FX.shake(22.0)
+	FX.flash(global_position, Color.WHITE, 400.0, 0.8)
+	FX.shockwave(global_position, 2.5)
+	FX.scorch(global_position, color, 110.0)
+	FX.hitstop(0.35)
 	Sfx.play("explode")
 
 
 func _draw() -> void:
 	var col := color.lerp(Color.WHITE, _flash)
-	var pulse := 1.0 + sin(_t * 6.0) * 0.06
-	draw_circle(Vector2.ZERO, radius * 2.2, Color(color, 0.07))
+	_glow.modulate = Color(col, 0.55 + 0.25 * _flash)
+	var pulse := 1.0 + sin(_t * (9.0 if _enraged else 6.0)) * 0.06
+	# Тень
+	draw_set_transform(Vector2(0, radius * 0.9), 0.0, Vector2(1.0, 0.4))
+	draw_circle(Vector2.ZERO, radius * 1.1, Color(0, 0, 0, 0.5))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0 + _pop * 0.06, 1.0 - _pop * 0.05))
+	# Орбита из «байтов» вокруг ядра
+	for i in 12:
+		var a := _t * (1.2 if _enraged else 0.6) + i * TAU / 12.0
+		var r := radius * 1.45 + sin(_t * 3.0 + i) * 4.0
+		draw_rect(Rect2(Vector2.from_angle(a) * r - Vector2(3, 3), Vector2(6, 6)), Color(col, 0.8))
+	draw_arc(Vector2.ZERO, radius * 1.45, 0, TAU, 64, Color(col, 0.2), 2.0, true)
 	# Внешний вращающийся восьмиугольник
 	var outer := PackedVector2Array()
 	for i in 8:

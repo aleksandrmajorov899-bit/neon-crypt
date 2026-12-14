@@ -35,6 +35,9 @@ var _shoot_t := 1.0
 var _strafe := 1.0
 var _arming := false    # глитч готовится взорваться
 var _arm_t := 0.0
+var _pop := 0.0         # «сплющивание» при попадании
+var _trail: Array[Vector2] = []   # история позиций (хвост червя)
+var _glow: Sprite2D
 
 
 func _ready() -> void:
@@ -52,6 +55,11 @@ func _ready() -> void:
 	_t = randf() * 10.0
 	_shoot_t = randf_range(0.8, 1.8)
 	_strafe = [-1.0, 1.0].pick_random()
+	_glow = FX.make_glow(Color(color, 0.5), radius * 2.8)
+	add_child(_glow)
+	# Появление: враг «выпрыгивает» из точки
+	scale = Vector2(0.1, 0.1)
+	create_tween().tween_property(self, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 ## Характеристики из таблицы; с каждым сектором враги на 35% живучее.
@@ -80,6 +88,11 @@ func _physics_process(delta: float) -> void:
 		return
 	_t += delta
 	_flash = maxf(0.0, _flash - delta * 5.0)
+	_pop = maxf(0.0, _pop - delta * 6.0)
+	if kind == "worm" and (_trail.is_empty() or _trail[0].distance_to(global_position) > 6.0):
+		_trail.push_front(global_position)
+		if _trail.size() > 14:
+			_trail.pop_back()
 	var desired := Vector2.ZERO
 	var player := _player()
 	if player != null:
@@ -152,6 +165,7 @@ func _glitch_explode(player: Player) -> void:
 	if player.global_position.distance_to(global_position) < 90.0:
 		player.take_damage(2, (player.global_position - global_position).normalized())
 	FX.ring(global_position, 90.0, color)
+	FX.shockwave(global_position, 1.0)
 	Sfx.play("explode")
 	FX.shake(5.0)
 	_die()
@@ -186,6 +200,7 @@ func take_damage(amount: float, dir := Vector2.ZERO) -> void:
 		return
 	hp -= amount
 	_flash = 1.0
+	_pop = 1.0
 	_knock += dir * 220.0 * knockback_scale
 	FX.popup(global_position + Vector2(0, -radius), str(int(round(amount))), Color(1, 1, 1, 0.9), 15)
 	Sfx.play("hit", 0.2)
@@ -198,8 +213,14 @@ func _die() -> void:
 		return
 	dead = true
 	remove_from_group("enemies")
-	FX.burst(global_position, color, 18, 260.0, 0.5, 3.5)
-	FX.shake(3.0)
+	FX.burst(global_position, color, 22, 300.0, 0.55, 4.0)
+	FX.burst(global_position, Color.WHITE, 6, 160.0, 0.25, 3.0)
+	FX.flash(global_position, color, radius * 6.0, 0.3)
+	FX.ring(global_position, radius * 3.0, color, 0.3)
+	FX.shockwave(global_position, 0.35)
+	FX.scorch(global_position, color, radius * 1.4)
+	FX.shake(4.0)
+	FX.hitstop(0.035)
 	Sfx.play("die")
 	Global.add_score(score_value * Global.floor_num)
 	Global.kills += 1
@@ -229,51 +250,112 @@ func _spawn_pickup(pickup_kind: String, value: int) -> void:
 # ---------- Отрисовка ----------
 func _draw() -> void:
 	var col := color.lerp(Color.WHITE, _flash)
-	draw_circle(Vector2.ZERO, radius * 1.8, Color(color, 0.08))
+	_glow.modulate = Color(col, 0.45 + 0.35 * _flash)
+
+	# Тень
+	draw_set_transform(Vector2(0, radius * 0.9), 0.0, Vector2(1.0, 0.4))
+	draw_circle(Vector2.ZERO, radius * 1.05, Color(0, 0, 0, 0.45))
+	# «Сплющивание» при попадании
+	var squash := Vector2(1.0 + _pop * 0.25, 1.0 - _pop * 0.2)
+	draw_set_transform(Vector2.ZERO, 0.0, squash)
+
+	var dark := color.darkened(0.85)
 	match kind:
 		"bug":
-			var f := velocity.normalized() if velocity.length() > 1.0 else Vector2.RIGHT
-			var s := f.orthogonal()
-			# лапки
-			for i in 3:
-				var off := f * (i - 1) * 6.0
-				var leg := sin(_t * 18.0 + i) * 4.0
-				draw_line(off + s * 6.0, off + s * 14.0 + f * leg, col, 2.0, true)
-				draw_line(off - s * 6.0, off - s * 14.0 - f * leg, col, 2.0, true)
-			var body := PackedVector2Array([f * radius, s * radius * 0.7, -f * radius * 0.8, -s * radius * 0.7])
-			draw_colored_polygon(body, Color(0.15, 0.02, 0.05))
-			body.append(body[0])
-			draw_polyline(body, col, 2.5, true)
+			_draw_bug(col, dark)
 		"trojan":
-			var a := _t * 0.8
-			var pts := PackedVector2Array()
-			for i in 4:
-				pts.append(Vector2.from_angle(a + i * TAU / 4.0 + PI / 4.0) * radius * 1.2)
-			draw_colored_polygon(pts, Color(0.15, 0.08, 0.0))
-			pts.append(pts[0])
-			draw_polyline(pts, col, 2.5, true)
-			var look := Vector2.ZERO
-			var p := _player()
-			if p != null:
-				look = (p.global_position - global_position).normalized() * 4.0
-			draw_circle(Vector2.ZERO, 6.0, col)
-			draw_circle(look, 2.5, Color.BLACK)
+			_draw_trojan(col, dark)
 		"worm":
-			var back := -velocity.normalized() if velocity.length() > 1.0 else Vector2.LEFT
-			for i in range(3, 0, -1):
-				var seg_pos := back * i * radius * 0.7 + back.orthogonal() * sin(_t * 4.0 + i) * 5.0
-				draw_circle(seg_pos, radius * (1.0 - i * 0.18), Color(col, 0.5))
-			draw_circle(Vector2.ZERO, radius, Color(0.1, 0.03, 0.15))
-			draw_arc(Vector2.ZERO, radius, 0, TAU, 32, col, 3.0, true)
-			draw_circle(Vector2.ZERO, radius * 0.35, col)
+			_draw_worm(col, dark)
 		"glitch":
-			var size := radius * (1.6 if _arming else 1.0)
-			var c := col
-			if _arming and int(_t * 20.0) % 2 == 0:
-				c = Color.WHITE
-			for i in 3:
-				var off := Vector2(randf_range(-3, 3), randf_range(-3, 3))
-				draw_rect(Rect2(off - Vector2(size, size) * 0.5 * (1.0 + i * 0.2), Vector2(size, size) * (1.0 + i * 0.2)), Color(c, 0.6 - i * 0.2), false, 2.0)
-			draw_rect(Rect2(-Vector2(size, size) * 0.35, Vector2(size, size) * 0.7), c)
-			if _arming:
-				draw_arc(Vector2.ZERO, 90.0, 0, TAU, 48, Color(1, 0.3, 0.2, 0.4), 2.0, true)
+			_draw_glitch(col)
+
+
+func _draw_bug(col: Color, dark: Color) -> void:
+	var f := velocity.normalized() if velocity.length() > 1.0 else Vector2.RIGHT
+	var s := f.orthogonal()
+	# лапки (3 пары, перебирают)
+	for i in 3:
+		var off := f * (i - 1) * 6.0
+		var leg := sin(_t * 20.0 + i * 2.0) * 5.0
+		draw_polyline(PackedVector2Array([off + s * 5.0, off + s * 12.0 + f * leg, off + s * 17.0 + f * (leg + 3.0)]), col, 2.0, true)
+		draw_polyline(PackedVector2Array([off - s * 5.0, off - s * 12.0 - f * leg, off - s * 17.0 - f * (leg - 3.0)]), col, 2.0, true)
+	# тело-ромб и брюшко
+	draw_circle(-f * radius * 0.7, radius * 0.6, dark)
+	draw_arc(-f * radius * 0.7, radius * 0.6, 0, TAU, 20, Color(col, 0.7), 1.5, true)
+	var body := PackedVector2Array([f * radius * 1.1, s * radius * 0.7, -f * radius * 0.5, -s * radius * 0.7])
+	draw_colored_polygon(body, dark)
+	body.append(body[0])
+	draw_polyline(body, col, 2.5, true)
+	# глаза
+	draw_circle(f * radius * 0.5 + s * 3.5, 2.2, Color.WHITE)
+	draw_circle(f * radius * 0.5 - s * 3.5, 2.2, Color.WHITE)
+	# усики
+	draw_line(f * radius, f * (radius + 7) + s * 5, col, 1.5, true)
+	draw_line(f * radius, f * (radius + 7) - s * 5, col, 1.5, true)
+
+
+func _draw_trojan(col: Color, dark: Color) -> void:
+	var a := _t * 0.8
+	# внешние вращающиеся скобки
+	for i in 4:
+		var ang := a + i * TAU / 4.0
+		draw_arc(Vector2.ZERO, radius * 1.35, ang, ang + 0.7, 8, Color(col, 0.8), 2.5, true)
+	# корпус-квадрат
+	var pts := PackedVector2Array()
+	for i in 4:
+		pts.append(Vector2.from_angle(-a * 0.5 + i * TAU / 4.0 + PI / 4.0) * radius * 1.05)
+	draw_colored_polygon(pts, dark)
+	pts.append(pts[0])
+	draw_polyline(pts, col, 2.5, true)
+	# глаз следит за игроком; перед выстрелом наливается светом
+	var look := Vector2.ZERO
+	var p := _player()
+	if p != null:
+		look = (p.global_position - global_position).normalized() * 4.0
+	var charge := clampf(1.0 - _shoot_t / 0.5, 0.0, 1.0)
+	draw_circle(Vector2.ZERO, 7.5, Color(col, 0.35 + 0.5 * charge))
+	draw_circle(Vector2.ZERO, 6.0, Color(1, 1, 1).lerp(col, 0.3))
+	draw_circle(look, 3.0, Color(0.1, 0.02, 0.0))
+	if charge > 0.0:
+		draw_arc(Vector2.ZERO, 10.0 + 6.0 * (1.0 - charge), 0, TAU, 20, Color(col, charge), 2.0, true)
+
+
+func _draw_worm(col: Color, dark: Color) -> void:
+	# сегменты хвоста по истории позиций
+	var n := _trail.size()
+	for i in range(n - 1, 0, -2):
+		var local := (_trail[i] - global_position).rotated(-rotation)
+		var k := float(i) / n
+		var r := radius * (1.0 - k * 0.55)
+		draw_circle(local, r, dark)
+		draw_arc(local, r, 0, TAU, 20, Color(col, 0.9 - k * 0.6), 2.0, true)
+	# голова
+	draw_circle(Vector2.ZERO, radius, dark)
+	draw_arc(Vector2.ZERO, radius, 0, TAU, 32, col, 3.0, true)
+	var ring := 1.0 - clampf(_shoot_t / 0.6, 0.0, 1.0)
+	draw_circle(Vector2.ZERO, radius * (0.3 + 0.2 * ring), col)
+	for i in 6:
+		var a := _t * 2.0 + i * TAU / 6.0
+		draw_circle(Vector2.from_angle(a) * radius * 0.65, 2.0, Color(col, 0.8))
+
+
+func _draw_glitch(col: Color) -> void:
+	var size := radius * (1.7 if _arming else 1.0) * (1.0 + 0.1 * sin(_t * 30.0))
+	var c := col
+	if _arming and int(_t * 20.0) % 2 == 0:
+		c = Color.WHITE
+	var half := Vector2(size, size) * 0.5
+	# RGB-расслоение
+	var jitter := Vector2(randf_range(-3, 3), randf_range(-2, 2))
+	draw_rect(Rect2(-half + jitter + Vector2(-3, 0), half * 2), Color(1, 0.1, 0.3, 0.45), false, 2.0)
+	draw_rect(Rect2(-half - jitter + Vector2(3, 0), half * 2), Color(0.1, 0.9, 1, 0.45), false, 2.0)
+	draw_rect(Rect2(-half * 0.8, half * 1.6), Color(c, 0.9))
+	# «битые пиксели»
+	for i in 3:
+		var p := Vector2(randf_range(-size, size), randf_range(-size, size)) * 0.6
+		draw_rect(Rect2(p, Vector2(3, 3)), Color.WHITE)
+	if _arming:
+		var k := 1.0 - _arm_t / 0.55
+		draw_arc(Vector2.ZERO, 90.0 * k, 0, TAU, 48, Color(1, 0.3, 0.2, 0.6), 3.0, true)
+		draw_arc(Vector2.ZERO, 90.0, 0, TAU, 48, Color(1, 0.3, 0.2, 0.25), 2.0, true)

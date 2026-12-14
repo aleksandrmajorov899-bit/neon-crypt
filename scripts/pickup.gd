@@ -16,7 +16,6 @@ var _collected := false
 func _ready() -> void:
 	collision_layer = 0
 	collision_mask = 2   # реагирует только на игрока
-	monitorable = false
 	var shape := CircleShape2D.new()
 	match kind:
 		"weapon": shape.radius = 30.0
@@ -31,6 +30,14 @@ func _ready() -> void:
 	body_exited.connect(_on_body_exited)
 	if kind == "portal":
 		FX.ring(global_position, 120.0, Color(0.4, 1.0, 0.8), 0.6)
+	# Свечение предмета
+	var glow_col := {"energy": Color(0.3, 0.6, 1.0, 0.6), "health": Color(1.0, 0.3, 0.4, 0.6),
+		"portal": Color(0.4, 1.0, 0.8, 0.8)}
+	if kind == "weapon":
+		var w: Dictionary = Weapons.DATA[weapon_id]
+		add_child(FX.make_glow(Color(w["color"], 0.5), 60.0))
+	else:
+		add_child(FX.make_glow(glow_col[kind], 110.0 if kind == "portal" else 30.0))
 
 
 func _physics_process(delta: float) -> void:

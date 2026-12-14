@@ -122,7 +122,7 @@ func _process(_delta: float) -> void:
 func _on_draw() -> void:
 	var s := _canvas.get_viewport_rect().size
 	var cyan := Color(0.3, 0.9, 1.0)
-	var font := ThemeDB.fallback_font
+	var font := FX.font
 
 	# Джойстик
 	var center := _joy_center if _joy_active else Vector2(190, s.y - 170)

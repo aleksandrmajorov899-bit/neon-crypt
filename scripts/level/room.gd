@@ -32,7 +32,6 @@ func _ready() -> void:
 	var area := Area2D.new()
 	area.collision_layer = 0
 	area.collision_mask = 2
-	area.monitorable = false
 	var shape := RectangleShape2D.new()
 	shape.size = rect.size - Vector2(80, 80)
 	var cs := CollisionShape2D.new()
@@ -129,10 +128,10 @@ func _start_combat() -> void:
 	_waves = _make_waves()
 	var hud: HUD = Global.game.hud
 	if type == "end" and Global.floor_num == Global.FLOOR_COUNT:
-		hud.show_message("ЯДРО ВИРУСА ОБНАРУЖЕНО", Color(1.0, 0.3, 0.7), 2.5)
+		hud.cinematic("ROT.core", "ЯДРО ВИРУСА · ФИНАЛЬНАЯ УГРОЗА", Color(1.0, 0.3, 0.7), 2.2, 0.85)
 		Sfx.play("boss")
 	elif type == "end":
-		hud.show_message("УЗЕЛ СТРАЖА: удержи позицию!", Color(1.0, 0.5, 0.3))
+		hud.cinematic("УЗЕЛ СТРАЖА", "удержи позицию до конца атаки", Color(1.0, 0.55, 0.3), 1.4, 1.0)
 	else:
 		hud.show_message("Заражённый блок! Двери заблокированы", Color(1.0, 0.35, 0.4), 1.5)
 	await get_tree().create_timer(0.6, false).timeout

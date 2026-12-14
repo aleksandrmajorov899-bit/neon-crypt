@@ -10,6 +10,8 @@ var _sounds: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _next := 0
 var _last_play: Dictionary = {}
+var music: AudioStreamPlayer
+var _music_thread: Thread
 
 
 func _ready() -> void:
@@ -40,6 +42,13 @@ func _ready() -> void:
 	_sounds["clear"] = _gen_seq([523.0, 659.0, 784.0, 1047.0], 0.08, "square", 0.2)
 	_sounds["win"] = _gen_seq([523.0, 659.0, 784.0, 659.0, 784.0, 1047.0, 1319.0], 0.12, "square", 0.22)
 	_sounds["lose"] = _gen_seq([392.0, 330.0, 262.0, 196.0], 0.18, "saw", 0.25)
+
+	# Музыка генерируется в отдельном потоке, чтобы не тормозить запуск
+	music = AudioStreamPlayer.new()
+	music.volume_db = -6.0
+	add_child(music)
+	_music_thread = Thread.new()
+	_music_thread.start(_build_music)
 
 
 ## Проиграть звук по имени. pitch_var — случайный разброс высоты тона.
@@ -118,3 +127,103 @@ func _make_stream(data: PackedByteArray) -> AudioStreamWAV:
 	w.stereo = false
 	w.data = data
 	return w
+
+
+# ===================== Музыка =====================
+## Синтвейв-петля: 4 такта, аккорды Am–F–C–G, 118 ударов в минуту.
+## Бас восьмыми, арпеджио шестнадцатыми, бочка, малый барабан и хэты.
+func _build_music() -> void:
+	var bpm := 118.0
+	var step := 60.0 / bpm / 4.0          # длительность шестнадцатой
+	var total_steps := 64
+	var n := int(total_steps * step * RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var chords := [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]]
+	for bar in 4:
+		var ch: Array = chords[bar]
+		var root: int = ch[0] - 24
+		for i in 16:
+			var t0 := (bar * 16 + i) * step
+			if i % 2 == 0:
+				var bass_note := root + (12 if i % 4 == 2 else 0)
+				_note(buf, t0, step * 1.8, _midi(bass_note), true, 0.2)
+			var arp_note: int = ch[i % 3] + (12 if (i / 4) % 2 == 1 else 0)
+			_note(buf, t0, step * 0.85, _midi(arp_note), false, 0.055)
+			if i % 4 == 0:
+				_kick(buf, t0)
+			if i % 8 == 4:
+				_snare(buf, t0)
+			if i % 2 == 1:
+				_hat(buf, t0, 0.05 if i % 4 == 3 else 0.03)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		data.encode_s16(i * 2, int(clampf(buf[i], -1.0, 1.0) * 32767.0))
+	var w := _make_stream(data)
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_begin = 0
+	w.loop_end = n
+	call_deferred("_on_music_ready", w)
+
+
+func _on_music_ready(stream: AudioStreamWAV) -> void:
+	_music_thread.wait_to_finish()
+	music.stream = stream
+	music.play()
+
+
+func _midi(note: int) -> float:
+	return 440.0 * pow(2.0, (note - 69) / 12.0)
+
+
+## Нота: пила с фильтром (бас) или квадрат (арпеджио). Индекс по модулю — петля бесшовная.
+func _note(buf: PackedFloat32Array, t0: float, dur: float, freq: float, is_bass: bool, vol: float) -> void:
+	var n := buf.size()
+	var start := int(t0 * RATE)
+	var count := int(dur * RATE)
+	var phase := 0.0
+	var y := 0.0
+	for i in count:
+		phase = fmod(phase + freq / RATE, 1.0)
+		var t := float(i) / RATE
+		var env := minf(1.0, t * 200.0) * exp(-t * (6.0 if is_bass else 14.0))
+		var x: float
+		if is_bass:
+			x = phase * 2.0 - 1.0
+			y += (x - y) * 0.12          # простой фильтр низких частот
+			x = y
+		else:
+			x = 1.0 if phase < 0.5 else -1.0
+		var idx := (start + i) % n
+		buf[idx] += x * env * vol
+
+
+func _kick(buf: PackedFloat32Array, t0: float) -> void:
+	var n := buf.size()
+	var start := int(t0 * RATE)
+	var phase := 0.0
+	for i in int(0.2 * RATE):
+		var t := float(i) / RATE
+		phase += lerpf(130.0, 40.0, minf(1.0, t / 0.12)) / RATE
+		buf[(start + i) % n] += sin(TAU * phase) * exp(-t * 18.0) * 0.5
+
+
+func _snare(buf: PackedFloat32Array, t0: float) -> void:
+	var n := buf.size()
+	var start := int(t0 * RATE)
+	for i in int(0.16 * RATE):
+		var t := float(i) / RATE
+		var v := (randf() * 2.0 - 1.0) * 0.7 + sin(TAU * 190.0 * t) * 0.3
+		buf[(start + i) % n] += v * exp(-t * 22.0) * 0.22
+
+
+func _hat(buf: PackedFloat32Array, t0: float, vol: float) -> void:
+	var n := buf.size()
+	var start := int(t0 * RATE)
+	var prev := 0.0
+	for i in int(0.04 * RATE):
+		var t := float(i) / RATE
+		var r := randf() * 2.0 - 1.0
+		buf[(start + i) % n] += (r - prev) * exp(-t * 90.0) * vol   # разность соседних отсчётов = «высокие частоты»
+		prev = r

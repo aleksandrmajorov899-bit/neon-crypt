@@ -1,7 +1,10 @@
 class_name LevelView
 extends Node2D
-## Рисует статичную часть уровня: пол с сеткой «микросхемы», декор и стены.
-## Рисуется один раз (Godot кэширует результат _draw, пока не вызван queue_redraw).
+## Рисует статичную часть уровня:
+##  - пол (отдельный дочерний узел с шейдером floor.gdshader — анимированная микросхема);
+##  - декор (микросхемы и разъёмы на полу);
+##  - стены с объёмом и неоновой кромкой;
+##  - свечение стен (дочерний узел с аддитивным смешиванием).
 
 var floors: Array[Rect2] = []
 var walls: Array[Rect2] = []
@@ -9,55 +12,95 @@ var palette: Dictionary = {}
 var _decor: Array = []   # [Rect2, тип]
 
 
-## Случайные «дорожки и чипы» на полу комнаты.
+func _ready() -> void:
+	# Пол с шейдером рисуется под всем остальным
+	var floor_node := FloorDraw.new()
+	floor_node.floors = floors
+	floor_node.show_behind_parent = true
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/floor.gdshader")
+	mat.set_shader_parameter("base_color", palette["floor"])
+	mat.set_shader_parameter("grid_color", palette["grid"])
+	mat.set_shader_parameter("pulse_color", palette["edge"])
+	floor_node.material = mat
+	add_child(floor_node)
+
+	# Свечение стен — поверх, аддитивно
+	var glow := WallGlow.new()
+	glow.walls = walls
+	glow.color = palette["edge"]
+	glow.material = FX.add_mat
+	glow.z_index = 1
+	add_child(glow)
+
+
+## Случайные микросхемы на полу комнаты.
 func add_decor(r: Rect2) -> void:
-	for i in randi_range(3, 6):
-		var size := Vector2(randi_range(2, 4), randi_range(1, 3)) * 32.0
+	for i in randi_range(2, 4):
+		var size := Vector2(randi_range(2, 4), randi_range(2, 3)) * 32.0
 		var pos := Vector2(
-			snappedf(randf_range(r.position.x + 32, r.end.x - size.x - 32), 32.0),
-			snappedf(randf_range(r.position.y + 32, r.end.y - size.y - 32), 32.0))
-		_decor.append([Rect2(pos, size), randi() % 2])
+			snappedf(randf_range(r.position.x + 64, r.end.x - size.x - 64), 32.0),
+			snappedf(randf_range(r.position.y + 64, r.end.y - size.y - 64), 32.0))
+		_decor.append([Rect2(pos, size), randi() % 3])
 
 
 func _draw() -> void:
-	var floor_col: Color = palette["floor"]
 	var grid_col: Color = palette["grid"]
 	var wall_col: Color = palette["wall"]
 	var edge: Color = palette["edge"]
 
-	for r in floors:
-		draw_rect(r, floor_col)
-		var x := r.position.x
-		while x <= r.end.x:
-			draw_line(Vector2(x, r.position.y), Vector2(x, r.end.y), grid_col, 1.0)
-			x += 32.0
-		var y := r.position.y
-		while y <= r.end.y:
-			draw_line(Vector2(r.position.x, y), Vector2(r.end.x, y), grid_col, 1.0)
-			y += 32.0
-
 	for d in _decor:
 		var rect: Rect2 = d[0]
-		if d[1] == 0:
-			# микросхема
-			draw_rect(rect.grow(-6), Color(grid_col, 0.25))
-			draw_rect(rect.grow(-6), Color(grid_col, 0.9), false, 1.5)
-			var px := rect.position.x + 12
-			while px < rect.end.x - 8:
-				draw_line(Vector2(px, rect.position.y), Vector2(px, rect.position.y + 6), grid_col, 2.0)
-				draw_line(Vector2(px, rect.end.y), Vector2(px, rect.end.y - 6), grid_col, 2.0)
-				px += 12
-		else:
-			# светящаяся дорожка
-			var a := rect.position + Vector2(0, rect.size.y * 0.5)
-			var b := rect.position + Vector2(rect.size.x * 0.5, rect.size.y * 0.5)
-			var c := rect.end - Vector2(0, 0)
-			draw_polyline(PackedVector2Array([a, b, Vector2(b.x, c.y), c]), Color(edge, 0.18), 2.0)
-			draw_circle(a, 3.0, Color(edge, 0.3))
-			draw_circle(c, 3.0, Color(edge, 0.3))
+		var kind: int = d[1]
+		var chip := rect.grow(-8)
+		if kind == 2:
+			# вентиляционная решётка
+			draw_rect(chip, Color(0, 0, 0, 0.35))
+			var y := chip.position.y + 6
+			while y < chip.end.y - 4:
+				draw_line(Vector2(chip.position.x + 6, y), Vector2(chip.end.x - 6, y), Color(grid_col, 0.5), 2.0)
+				y += 8
+			draw_rect(chip, Color(grid_col, 0.8), false, 1.5)
+			continue
+		# микросхема: тень, корпус, ножки, маркировка
+		draw_rect(Rect2(chip.position + Vector2(4, 6), chip.size), Color(0, 0, 0, 0.4))
+		draw_rect(chip, Color(0.02, 0.02, 0.03))
+		draw_rect(chip, Color(grid_col, 0.9), false, 1.5)
+		var px := chip.position.x + 10
+		while px < chip.end.x - 6:
+			draw_rect(Rect2(px - 2, chip.position.y - 6, 4, 6), Color(grid_col, 0.9))
+			draw_rect(Rect2(px - 2, chip.end.y, 4, 6), Color(grid_col, 0.9))
+			px += 12
+		draw_circle(chip.position + Vector2(9, 9), 3.0, Color(grid_col, 0.8))
+		if kind == 1:
+			draw_rect(Rect2(chip.get_center() - Vector2(10, 4), Vector2(20, 8)), Color(edge, 0.35))
 
+	# Стены: тень на пол, тёмный корпус, верхняя грань, неоновая кромка
+	for w in walls:
+		draw_rect(Rect2(w.position + Vector2(0, 10), w.size), Color(0, 0, 0, 0.45))
 	for w in walls:
 		draw_rect(w, wall_col)
+		draw_rect(w.grow(-5), wall_col.lightened(0.06))
+		draw_rect(w.grow(-5), Color(edge, 0.12), false, 1.0)
 	for w in walls:
-		draw_rect(w, Color(edge, 0.15), false, 6.0)   # мягкое свечение
 		draw_rect(w, edge, false, 2.0)
+
+
+## Пол: просто прямоугольники — весь узор делает шейдер.
+class FloorDraw extends Node2D:
+	var floors: Array[Rect2] = []
+
+	func _draw() -> void:
+		for r in floors:
+			draw_rect(r, Color.WHITE)
+
+
+## Мягкое свечение вокруг стен (рисуется аддитивно).
+class WallGlow extends Node2D:
+	var walls: Array[Rect2] = []
+	var color := Color.WHITE
+
+	func _draw() -> void:
+		for w in walls:
+			draw_rect(w.grow(6), Color(color, 0.05), false, 12.0)
+			draw_rect(w.grow(2), Color(color, 0.12), false, 5.0)

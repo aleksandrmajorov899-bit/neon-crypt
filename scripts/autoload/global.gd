@@ -29,6 +29,12 @@ func _ready() -> void:
 	_setup_input()
 	load_save()
 	# Режим автотеста для разработчика: godot --path . -- --autotest
+	if "--quickshots" in OS.get_cmdline_user_args():
+		autotest = true
+		add_child(load("res://tests/shots.gd").new())
+	if "--walltest" in OS.get_cmdline_user_args():
+		autotest = true
+		add_child(load("res://tests/walltest.gd").new())
 	if "--autotest" in OS.get_cmdline_user_args():
 		autotest = true
 		var tester: Node = load("res://tests/autotest.gd").new()
