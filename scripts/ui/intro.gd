@@ -34,6 +34,10 @@ func _input(event: InputEvent) -> void:
 		_leave()
 
 
+func on_back() -> void:
+	_leave()
+
+
 func _process(delta: float) -> void:
 	_t += delta
 	match _phase:

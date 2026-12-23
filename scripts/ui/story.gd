@@ -60,6 +60,10 @@ func _next() -> void:
 	Sfx.play("ui")
 
 
+func on_back() -> void:
+	_finish()
+
+
 func _finish() -> void:
 	if _leaving:
 		return

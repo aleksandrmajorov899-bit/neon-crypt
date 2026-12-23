@@ -77,7 +77,7 @@ func _ready() -> void:
 	var rec := "Рекорд: %d    Лучший сектор: %d/%d    Побед: %d" % [Global.best_score, Global.best_floor, Global.FLOOR_COUNT, Global.wins]
 	_main_box.add_child(UiKit.label(rec, 20, Color(1, 1, 1, 0.6)))
 
-	var ver := UiKit.label("v2.0 · Godot 4", 14, Color(1, 1, 1, 0.35))
+	var ver := UiKit.label("v2.1 · Godot 4", 14, Color(1, 1, 1, 0.35))
 	ver.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	ver.offset_left = -200
 	ver.offset_top = -30
@@ -91,6 +91,12 @@ func _ready() -> void:
 	# Первый запуск — сначала предыстория
 	if not Global.story_seen and not Global.autotest:
 		get_tree().change_scene_to_file.call_deferred("res://scenes/story.tscn")
+
+
+## Системная кнопка «Назад» в главном меню закрывает приложение.
+func on_back() -> void:
+	Global.save_game()
+	get_tree().quit()
 
 
 func _add_centered(c: Control) -> void:
@@ -227,6 +233,7 @@ func _panel_bg() -> ColorRect:
 
 func _add_back(box: VBoxContainer, bg: Control) -> void:
 	var back := UiKit.button("Назад")
+	back.add_to_group("back_button")   # срабатывает и по системной кнопке «Назад»
 	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	back.pressed.connect(func():
 		bg.queue_free()
@@ -289,6 +296,7 @@ func _show_help() -> void:
 	text.custom_minimum_size = Vector2(980, 0)
 	box.add_child(text)
 	var back := UiKit.button("Назад")
+	back.add_to_group("back_button")   # срабатывает и по системной кнопке «Назад»
 	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	back.pressed.connect(func():
 		_help.queue_free()

@@ -142,6 +142,8 @@ func _ready() -> void:
 	if "--profile" in OS.get_cmdline_user_args():
 		autotest = true
 		add_child(load("res://tests/profile.gd").new())
+	if "--mobiletest" in OS.get_cmdline_user_args():
+		add_child(load("res://tests/mobile_test.gd").new())
 	if "--stress" in OS.get_cmdline_user_args():
 		autotest = true
 		add_child(load("res://tests/stress.gd").new())
@@ -176,6 +178,34 @@ func _ready() -> void:
 
 ## Снимаем стоп-кадр по реальному времени. Global работает всегда (даже на паузе),
 ## поэтому замедление не может «залипнуть».
+## События Android. Движок получает их от Activity и передаёт сюда как уведомления:
+##   onPause (свернули, звонок, погас экран) → NOTIFICATION_APPLICATION_PAUSED
+##   системная кнопка или жест «Назад»       → NOTIFICATION_WM_GO_BACK_REQUEST
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_PAUSED:
+			save_game()
+			if game != null and is_instance_valid(game):
+				game.hud.show_pause()
+		NOTIFICATION_WM_GO_BACK_REQUEST:
+			go_back()
+
+
+## Кнопка «Назад»: сначала закрываем верхнее открытое окно, иначе решает текущий экран.
+func go_back() -> void:
+	var opened := get_tree().get_nodes_in_group("back_button").filter(
+		func(b): return b.is_visible_in_tree() and not b.is_queued_for_deletion())
+	if not opened.is_empty():
+		opened.back().pressed.emit()
+		return
+	if game != null and is_instance_valid(game):
+		game.hud.on_back()
+		return
+	var scene := get_tree().current_scene
+	if scene != null and scene.has_method("on_back"):
+		scene.on_back()
+
+
 func _process(delta: float) -> void:
 	if combo > 0 and not get_tree().paused:
 		combo_t -= delta

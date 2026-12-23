@@ -25,6 +25,7 @@ var _subtitle: Label
 var _cine_tween: Tween
 var _overlay: Control = null
 var _overlay_kind := ""
+var _fading := false     # идёт переход между секторами
 var _shown_score := 0
 var _rerolled := false
 var _frame := 0
@@ -221,9 +222,12 @@ func show_message(text: String, color := Color.WHITE, duration := 2.0) -> void:
 
 ## Глитч-переход: экран «ломается» до чёрного, вызывается callback, затем картинка «собирается».
 func fade(callback: Callable) -> void:
+	_fading = true
 	var tw := create_tween()
 	tw.tween_method(_set_glitch, 0.0, 1.0, 0.5)
-	tw.tween_callback(callback)
+	tw.tween_callback(func():
+		_fading = false
+		callback.call())
 	tw.tween_interval(0.15)
 	tw.tween_method(_set_glitch, 1.0, 0.0, 0.6)
 
@@ -266,7 +270,8 @@ func cinematic(title: String, subtitle: String, color: Color, duration := 2.4, z
 
 # ---------- Пауза и финальные экраны ----------
 func show_pause() -> void:
-	if _overlay != null or game.game_over:
+	# Во время перехода между секторами паузу не открываем: переход сам снимает паузу
+	if _overlay != null or _fading or game.game_over:
 		return
 	get_tree().paused = true
 	game.touch.reset()
@@ -303,6 +308,7 @@ func _open_build() -> void:
 		bg.queue_free()
 		if _overlay != null:
 			_overlay.visible = true)
+	back.add_to_group("back_button")
 	bg.add_child(back)
 
 
@@ -315,6 +321,15 @@ func _open_settings() -> void:
 			if _overlay != null:
 				_overlay.visible = true)
 	add_child(panel)
+
+
+## Системная кнопка «Назад» в игре: пауза → продолжить; после конца забега → меню.
+func on_back() -> void:
+	match _overlay_kind:
+		"": show_pause()
+		"pause": _resume()
+		"end": _to_menu()
+		# выбор перка пропустить нельзя, поэтому «Назад» там ничего не делает
 
 
 func _resume() -> void:
@@ -502,6 +517,7 @@ func show_shop() -> void:
 	go.pressed.connect(func():
 		_close_overlay()
 		get_tree().paused = false)
+	go.add_to_group("back_button")
 	box.add_child(go)
 	refresh.call()
 
